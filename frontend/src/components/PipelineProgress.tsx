@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, base, number } from "@/lib/api";
 import type { AuditProgress, Run } from "@/lib/types";
 import TelemetryStrip from "./TelemetryStrip";
+import { playCue } from "./SoundControl";
 
 const stages: Record<string, string> = {
   pack: "Pack repo",
@@ -134,16 +135,18 @@ export default function PipelineProgress({
     const s = new EventSource(`${base}/api/${url}/stream`, {
       withCredentials: true,
     });
-    function finish() {
+    function finish(status?: string) {
       if (disposed || finished) return;
       finished = true;
+      if (status === "completed" || status === "error")
+        playCue(status === "completed" ? "finish" : "error");
       s.close();
       done();
     }
     function update(data: AuditProgress, stream: boolean) {
       if (disposed || finished) return;
       if (data.status !== "running") {
-        finish();
+        finish(data.status);
         return;
       }
       if (!data.stages || data.elapsed < latest) return;
@@ -183,8 +186,8 @@ export default function PipelineProgress({
     s.addEventListener("progress_snapshot", (e) =>
       update(JSON.parse(e.data), true),
     );
-    s.addEventListener("audit_completed", finish);
-    s.addEventListener("audit_error", finish);
+    s.addEventListener("audit_completed", () => finish("completed"));
+    s.addEventListener("audit_error", () => finish("error"));
     s.onerror = () => {
       if (!finished && !disposed) {
         lastStream = 0;

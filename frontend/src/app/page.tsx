@@ -18,7 +18,7 @@ import { siGithub } from "simple-icons";
 import { api, keyHeader, memoryKey } from "@/lib/api";
 import type { Health } from "@/lib/types";
 import Showcase from "@/components/Showcase";
-import ScanField from "@/components/ScanField";
+import { Threads, BlurText, spotlight } from "@/components/Effects";
 import { Help } from "@/components/Header";
 
 export default function Home() {
@@ -90,18 +90,19 @@ export default function Home() {
   }
   return (
     <main className="home">
-      <ScanField />
+      <Threads />
       <div className="wrap relative">
         <div className="hero">
-          <h1>RepoXray</h1>
+          <BlurText text="RepoXray" />
           <p>
-            Zero-RAG, single-pass consensus code auditing across up to{" "}
-            <strong>4M tokens.</strong>
+            Three AI reviewers. One audit.{" "}
+            <strong>Source-checked citations.</strong>
           </p>
         </div>
         <form
           onSubmit={submit}
-          className={"launcher panel " + (drag ? "drag" : "")}
+          onPointerMove={spotlight}
+          className={"launcher panel spotlight " + (drag ? "drag" : "")}
           onDragOver={(e) => {
             e.preventDefault();
             setDrag(true);
@@ -116,7 +117,7 @@ export default function Home() {
             choose(e.dataTransfer.files[0]);
           }}
         >
-          <div className="source-tabs">
+          <div className="source-tabs" data-zip={zip}>
             <button
               type="button"
               aria-pressed={!zip}
@@ -158,7 +159,7 @@ export default function Home() {
                 <small className="ml-auto">50 MB max</small>
               </label>
             ) : (
-              <div className="source-input">
+              <div key="url" className="source-input">
                 <Link2 />
                 <input
                   aria-label="Public GitHub repository URL"
@@ -169,7 +170,11 @@ export default function Home() {
                   onChange={(e) => setUrl(e.target.value)}
                 />
                 <Popover.Root>
-                  <Popover.Trigger className="branch" type="button">
+                  <Popover.Trigger
+                    className="branch"
+                    type="button"
+                    aria-label={`Git branch: ${branch || "Default branch"}`}
+                  >
                     <GitBranch />
                     <span>{branch || "Default branch"}</span>
                     <ChevronDown />

@@ -1,0 +1,411 @@
+/* React Bits BlurText and SpotlightCard, adapted for the launcher and links. */
+.home::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 560px;
+  z-index: -2;
+  background:
+    radial-gradient(ellipse 50% 85% at 50% 14%, #1b605822, transparent),
+    radial-gradient(#95eee922 0.75px, transparent 0.95px) center top / 20px 20px;
+  mask-image: linear-gradient(#0008, #000 40%, transparent);
+}
+.hero h1 span {
+  display: inline-block;
+  padding-inline: 0.09em;
+  margin-inline: -0.09em;
+  animation: resolve-letter 0.58s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.hero h1 span:nth-child(n + 5) {
+  color: var(--mint);
+  background: linear-gradient(170deg, #adffde 5%, #4df3bc 50%, #42c9ee);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.home .scan-field {
+  mask-image: linear-gradient(
+    90deg,
+    black 15%,
+    #0002 36%,
+    transparent 47% 53%,
+    #0002 64%,
+    black 85%
+  );
+}
+.hero p {
+  text-wrap: balance;
+  text-shadow: 0 1px 12px var(--canvas);
+}
+@keyframes resolve-letter {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(16px);
+  }
+  70% {
+    filter: blur(0);
+    transform: translateY(-1px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 9px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes unveil {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.hero p,
+.home .launcher,
+.section-title,
+.comparison,
+.repo,
+.history h1 {
+  animation: rise 0.48s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.hero p {
+  animation-delay: 0.14s;
+}
+.home .launcher {
+  animation-delay: 0.19s;
+}
+.section-title {
+  animation-delay: 0.24s;
+}
+.gallery .repo {
+  animation-delay: 0.26s;
+}
+.gallery .repo:nth-child(2) {
+  animation-delay: 0.32s;
+}
+.gallery .repo:nth-child(3) {
+  animation-delay: 0.38s;
+}
+.home .comparison {
+  animation-delay: 0.43s;
+}
+.source-input,
+.launcher .key,
+.notice,
+.audit .run-heading,
+.progress-body,
+.finding,
+.analysis,
+.audit .graph,
+.log-lines > div {
+  animation: rise 0.26s ease-out backwards;
+}
+.modal,
+.popover,
+.menu.panel,
+.overlay,
+.drawer {
+  animation: unveil 0.21s ease-out;
+}
+.spotlight {
+  position: relative;
+  isolation: isolate;
+  --accent: var(--mint);
+}
+.spotlight::before,
+.spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  background: radial-gradient(
+    240px circle at var(--light-x, 50%) var(--light-y, 0%),
+    var(--accent),
+    transparent
+  );
+}
+.spotlight::before {
+  z-index: -1;
+}
+.spotlight::after {
+  inset: -1px;
+  padding: 1px;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.spotlight:focus-visible::after,
+.launcher:focus-within::after {
+  opacity: 0.68;
+}
+.launcher .source-tabs {
+  position: relative;
+}
+.launcher .source-tabs button {
+  width: 130px;
+  justify-content: center;
+}
+.launcher .source-tabs button[aria-pressed="true"]::after {
+  display: none;
+}
+.launcher .source-tabs button[aria-pressed="true"] svg {
+  color: var(--mint);
+}
+.launcher .source-tabs::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 130px;
+  height: 2px;
+  background: var(--mint);
+  box-shadow: 0 -2px 13px #5cffcc59;
+  transition: transform 0.36s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+.launcher .source-tabs[data-zip="true"]::after {
+  transform: translateX(100%);
+}
+.launcher .source-input {
+  background: #080c10db;
+  border-color: #405052;
+  transition:
+    border-color 0.22s,
+    box-shadow 0.22s;
+}
+.launcher .source-input:focus-within {
+  border-color: var(--mint);
+}
+.source-input:focus-within > svg,
+.branch[data-state="open"] {
+  color: var(--mint);
+}
+.source-row .primary:not(:disabled) {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(110deg, #78ffd2, #4bebba 65%, #48e4d9);
+  box-shadow:
+    inset 0 1px 0 #ffffff75,
+    0 4px 26px #2cfbb01e;
+  transition:
+    box-shadow 0.25s,
+    transform 0.25s;
+}
+.source-row .primary::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 25%,
+    #ffffff80,
+    transparent 75%
+  );
+  transform: translateX(-110%);
+  pointer-events: none;
+}
+.source-row .primary:hover::after {
+  transform: translateX(110%);
+  transition: transform 0.66s;
+}
+.source-row .primary:hover:not(:disabled) {
+  box-shadow: 0 3px 26px #2cfbb043;
+}
+.source-row .primary svg,
+.open,
+.repo-icon,
+.actions svg,
+nav svg,
+.brand img,
+.launcher-meta svg,
+.branch svg,
+.comparison svg {
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.24s;
+}
+.source-row .primary:hover:not(:disabled) svg {
+  transform: translateX(4px);
+}
+.branch[data-state="open"] svg:last-child {
+  transform: rotate(180deg);
+}
+.actions .effects-controls {
+  display: flex;
+  gap: 3px;
+}
+.actions .effects-controls button {
+  width: 33px;
+  min-height: 33px;
+  border-radius: 50%;
+  justify-content: center;
+}
+.actions .effects-controls button[aria-pressed="true"],
+.actions .effects-controls button:hover {
+  color: var(--mint);
+  background: var(--wash);
+}
+.actions .effects-controls svg {
+  width: 16px;
+}
+.actions button:hover svg,
+nav a:hover svg,
+.brand:hover img {
+  transform: scale(1.12);
+  color: var(--mint);
+}
+.gallery .repo:has(.hono) {
+  --accent: #ff9054;
+}
+.gallery .repo:has(.gin) {
+  --accent: #58c6ff;
+}
+.gallery .repo {
+  background: linear-gradient(
+    122deg,
+    color-mix(in srgb, var(--accent) 5%, #101216),
+    #101114 68%
+  );
+  transition:
+    transform 0.26s,
+    border-color 0.25s,
+    box-shadow 0.26s;
+}
+.gallery .repo-icon {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
+}
+.gallery .repo .open {
+  width: 19px;
+  height: 19px;
+}
+.repo:hover .open,
+.comparison button:hover svg {
+  transform: translate(2px, -2px);
+  color: var(--accent, var(--mint));
+}
+.home .comparison {
+  background: linear-gradient(105deg, #10111480, #101b1a80);
+}
+.audit .finding {
+  transition:
+    background-color 0.2s,
+    box-shadow 0.2s;
+}
+.audit .finding:hover {
+  background-color: #15161a;
+  box-shadow: 0 4px 16px var(--shade);
+}
+.meter i {
+  transition: transform 0.65s ease-out;
+}
+.stage-row.working:before {
+  animation: scan-glow 3s ease infinite alternate;
+}
+@keyframes scan-glow {
+  from {
+    opacity: 0.12;
+  }
+  to {
+    opacity: 0.36;
+  }
+}
+@media (hover: hover) {
+  .spotlight:hover::before {
+    opacity: 0.105;
+  }
+  .spotlight:hover::after {
+    opacity: 0.78;
+  }
+  .gallery .repo:hover {
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    box-shadow: 0 15px 30px #0004;
+    transform: translateY(-4px);
+  }
+  .repo:hover .repo-icon {
+    transform: scale(1.06) rotate(-4deg);
+  }
+}
+@media (max-width: 720px) {
+  .home .hero h1 {
+    font-size: clamp(46px, 15vw, 66px);
+  }
+  .top.wrap .actions {
+    gap: 11px;
+    margin-left: 12px;
+  }
+  .launcher .source-tabs button,
+  .launcher .source-tabs::after {
+    width: 50%;
+  }
+  .home .scan-field {
+    height: 345px;
+    mask-image: linear-gradient(90deg, black, #0002 36% 64%, black);
+  }
+}
+@media (max-width: 360px), (min-width: 761px) and (max-width: 850px) {
+  .gallery .repo-info {
+    font-size: 10.5px;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .gallery .repo-info svg {
+    display: none;
+  }
+  .gallery .repo > div:first-child {
+    gap: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .top.wrap nav a svg {
+    display: none;
+  }
+  .top.wrap .brand {
+    font-size: 16px;
+  }
+  .repo .repo-stats {
+    gap: 9px;
+  }
+  .launcher .source-tabs button {
+    font-size: 13px;
+  }
+  .top.wrap .actions {
+    gap: 4px;
+    margin-left: 5px;
+  }
+  .actions .effects-controls {
+    gap: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions .motion-toggle {
+    display: none;
+  }
+  .gallery .repo:hover,
+  .repo:hover .repo-icon,
+  .source-row .primary:hover::after,
+  .source-row .primary:hover:not(:disabled) svg,
+  .repo:hover .open,
+  .brand:hover img,
+  .actions button:hover svg,
+  nav a:hover svg {
+    transform: none;
+  }
+  .source-row .primary::after {
+    display: none;
+  }
+}

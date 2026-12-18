@@ -139,6 +139,8 @@ export type AuditProgress = {
   }[];
 };
 export type Turn = {
+  scope?: "full" | "finding";
+  elapsed?: number;
   response_id: string;
   parent_response_id: string | null;
   prompt: string;

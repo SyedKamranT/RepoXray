@@ -13,6 +13,7 @@ import { siFastapi, siGin, siHono } from "simple-icons";
 import { useEffect, useState } from "react";
 import { api, compact, number, pct } from "@/lib/api";
 import type { Summary } from "@/lib/types";
+import { spotlight } from "./Effects";
 
 export function RepoIcon({ repo }: { repo: string }) {
   const logo =
@@ -84,7 +85,8 @@ export default function Showcase({ history = false }: { history?: boolean }) {
                 <Link
                   key={s.run_id}
                   href={`/audit/${s.run_id}`}
-                  className="repo panel"
+                  className="repo panel spotlight"
+                  onPointerMove={spotlight}
                 >
                   <div className="flex items-center gap-3">
                     <RepoIcon repo={s.repo} />

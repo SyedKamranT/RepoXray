@@ -5,6 +5,7 @@ import re
 import secrets
 import socket
 import threading
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from copy import deepcopy
@@ -447,6 +448,73 @@ class Question(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     preset: str | None = Field(None, max_length=100)
     parent_response_id: str | None = Field(None, max_length=256)
+    scope: Literal["full", "finding"] | None = None
+
+
+def finding_context(f):
+    """Bound the focused prompt, prioritizing the citation over surrounding lines."""
+    fields = (
+        "id",
+        "title",
+        "file_path",
+        "start_line",
+        "end_line",
+        "description",
+        "verbatim_excerpt",
+        "fix_guidance",
+        "evidence_verified",
+        "fix_diff",
+    )
+    evidence = {k: f[k][:4000] if isinstance(f[k], str) else f[k] for k in fields if k in f}
+    sources = {}
+    for path, source in list(f.get("sources", {}).items())[:4]:
+        sources[path] = {"start": source["start"], "code": source["code"][:8000]}
+    return {**evidence, "sources": sources}
+
+
+async def investigation_events(answer, secrets_to_hide):
+    """Stream only assistant text. Withhold the tail so a key split across deltas cannot leak."""
+    queue = asyncio.Queue(maxsize=64)
+    tail = ""
+    hold = max((len(secret) - 1 for secret in secrets_to_hide), default=0)
+    last_flush = 0
+
+    async def notify(message, wait_s=None):
+        await queue.put(dict(type="status", message=message))
+
+    async def text(delta):
+        nonlocal tail, last_flush
+        tail += delta
+        if any(key in tail for key in secrets_to_hide):
+            raise ProviderError("Credential detected in response; answer discarded.")
+        now = time.monotonic()
+        if len(tail) > hold and now - last_flush >= 0.12:
+            n = len(tail) - hold
+            await queue.put(dict(type="text", text=tail[:n]))
+            tail = tail[n:]
+            last_flush = now
+
+    async def work():
+        try:
+            turn = await answer(notify, text)
+            await queue.put(dict(type="complete", turn=turn))
+        except Exception as exc:
+            await queue.put(dict(type="error", message=error_message(exc)))
+
+    task = asyncio.create_task(work())
+    try:
+        yield {"data": json.dumps({"type": "status", "message": "Preparing evidence…"})}
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=4)
+            except TimeoutError:
+                item = dict(type="heartbeat")
+            yield {"data": json.dumps(item)}
+            if item["type"] in ("complete", "error"):
+                return
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @app.get("/api/runs/{run_id}/findings/{finding_id}/investigate")
@@ -462,6 +530,7 @@ async def investigate(run_id: str, finding_id: str, q: Question, request: Reques
     if not f:
         raise HTTPException(404, "Finding not found.")
     uid = owner(request, response)
+    scope = q.scope or "full"
     parent = run.get("pass4_response_id")
     history = run.get("history_tokens", 0)
     if q.parent_response_id:
@@ -469,44 +538,77 @@ async def investigate(run_id: str, finding_id: str, q: Question, request: Reques
         match = next((t for t in prior if t["response_id"] == q.parent_response_id), None)
         if not match:
             raise HTTPException(409, "Unknown branch for this finding.")
+        scope = match.get("scope", "full")
+        if q.scope and q.scope != scope:
+            raise HTTPException(409, "Start a new branch to change the evidence scope.")
         parent = q.parent_response_id
         history = match["usage"].get("input_tokens", 0) + match["usage"].get("output_tokens", 0)
+    elif scope == "finding":
+        parent = None
+        history = 0
+    offline = run_id in store.snapshots or run["mode"] == "mock"
     key = None
-    if run_id in store.snapshots or run["mode"] == "mock":
-        answer = offline_answer(f, q.preset or q.prompt)
-        rid = secrets.token_hex(16)
-        usage = {}
-    else:
+    if not offline:
         if run.get("byok") and not request.headers.get("X-SubQ-API-Key", "").strip():
             raise HTTPException(401, "Enter the original SubQ key to continue.")
         key = get_key(request)
-        client = SubQEngine(key)
-        try:
-            result = await client.analyze_long_context(
-                instructions=INVESTIGATOR,
-                user_input=json.dumps(
-                    {"active_finding": finding_id, "question": q.prompt, "preset": q.preset}
-                ),
-                cache_key="repoxray:" + run_id,
-                previous_response_id=parent,
-                history_tokens=history,
-            )
-            answer, rid, usage = result["text"], result["response_id"], result["usage"]
-        except Exception as exc:
-            raise HTTPException(502, error_message(exc)) from None
-        finally:
-            await client.close()
-    data = dict(
-        response_id=rid,
-        parent_response_id=q.parent_response_id,
-        prompt=q.prompt,
-        answer_markdown=answer,
-        usage=usage,
-    )
-    if any(
-        secret and secret in json.dumps(data, ensure_ascii=False)
-        for secret in (key, cfg.KEY, request.headers.get("X-SubQ-API-Key"))
-    ):
+    protected = {s for s in (key, cfg.KEY, request.headers.get("X-SubQ-API-Key", "").strip()) if s}
+    payload = {"active_finding": finding_id, "question": q.prompt, "preset": q.preset}
+    focused = scope == "finding"
+    if focused and not parent:
+        payload["evidence"] = finding_context(f)
+    user_input = json.dumps(payload, ensure_ascii=False)
+    if any(s in user_input or s in q.prompt for s in protected):
         raise HTTPException(400, "Remove credentials from the conversation.")
-    await store.add_turn(uid, run_id, finding_id, data)
-    return data
+
+    async def answer(notify=None, on_text=None):
+        start = time.monotonic()
+        if offline:
+            reply = offline_answer(f, q.preset or q.prompt)
+            rid, usage = secrets.token_hex(16), {}
+        else:
+            client = await asyncio.to_thread(SubQEngine, key)
+            try:
+                instructions = INVESTIGATOR
+                if focused:
+                    instructions += " You have only a finding and saved excerpts. State when context is missing. Answer directly."
+                result = await client.analyze_long_context(
+                    instructions=instructions,
+                    user_input=user_input,
+                    cache_key="repoxray:" + run_id + (":finding:" + finding_id if focused else ""),
+                    previous_response_id=parent,
+                    history_tokens=history,
+                    reasoning_effort="low" if focused else "high",
+                    notify=notify,
+                    on_text=on_text,
+                )
+                reply, rid, usage = result["text"], result["response_id"], result["usage"]
+            finally:
+                await client.close()
+        data = dict(
+            response_id=rid,
+            parent_response_id=q.parent_response_id,
+            prompt=q.prompt,
+            answer_markdown=reply,
+            usage=usage,
+            scope=scope,
+            elapsed=round(time.monotonic() - start, 2),
+        )
+        if any(s in json.dumps(data, ensure_ascii=False) or s in reply for s in protected):
+            raise ProviderError("Credential detected in response; answer discarded.")
+        await store.add_turn(uid, run_id, finding_id, data)
+        return data
+
+    if not offline and "text/event-stream" in request.headers.get("accept", ""):
+        return EventSourceResponse(
+            investigation_events(answer, protected),
+            headers={
+                "Cache-Control": "private, no-store, no-transform",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    try:
+        return await answer()
+    except Exception as exc:
+        raise HTTPException(502, error_message(exc)) from None

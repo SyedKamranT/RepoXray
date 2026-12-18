@@ -2,10 +2,20 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { BookOpen, History, ScanLine, X, Activity } from "lucide-react";
+import {
+  BookOpen,
+  History,
+  ScanLine,
+  X,
+  Activity,
+  Pause,
+  Play,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { Health } from "@/lib/types";
+import SoundControl from "./SoundControl";
+import { usePaused, setPaused } from "./Effects";
 
 export function Help({ children }: { children: React.ReactNode }) {
   return (
@@ -53,6 +63,7 @@ export function Help({ children }: { children: React.ReactNode }) {
 }
 export default function Header() {
   const path = usePathname();
+  const paused = usePaused();
   const [mode, setMode] = useState("Connecting");
   useEffect(() => {
     api<Health>("health")
@@ -88,6 +99,20 @@ export default function Header() {
           </Link>
         </nav>
         <div className="actions ml-auto">
+          <div className="effects-controls">
+            {path === "/" && (
+              <button
+                className="motion-toggle"
+                type="button"
+                onClick={() => setPaused(!paused)}
+                aria-label={paused ? "Resume background" : "Pause background"}
+                title={paused ? "Resume background" : "Pause background"}
+              >
+                {paused ? <Play /> : <Pause />}
+              </button>
+            )}
+            <SoundControl />
+          </div>
           <Help>
             <button aria-label="How it works">
               <BookOpen />

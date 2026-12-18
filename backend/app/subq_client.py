@@ -154,6 +154,7 @@ class SubQEngine:
         history_tokens=0,
         progress=None,
         notify=None,
+        on_text=None,
     ):
         kwargs = dict(
             model=SAVANT,
@@ -213,6 +214,8 @@ class SubQEngine:
                             now = time.monotonic()
                             ttft = ttft or now - start
                             chars += len(event.delta)
+                            if on_text:
+                                await on_text(event.delta)
                             if progress and now - last > 0.4:
                                 await progress(event.type, chars)
                                 last = now

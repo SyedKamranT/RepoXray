@@ -8,6 +8,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./audit.css";
+@import "./effects.css";
 html,
 body {
   overflow-x: clip;
@@ -212,15 +213,15 @@ nav a[aria-current]:after,
   height: 440px;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 37% 50% at 0 46%, var(--wash), var(--clear)),
-    radial-gradient(ellipse 33% 48% at 100% 40%, var(--wash), var(--clear));
+    radial-gradient(ellipse 32% 43% at 2% 52%, #00dfbf1c, transparent),
+    radial-gradient(ellipse 33% 45% at 95% 44%, #258dff22, transparent);
 }
 .hero {
-  padding: 72px 0 36px;
+  padding: 66px 0 38px;
   text-align: center;
 }
 .hero h1 {
-  font-size: 72px;
+  font-size: clamp(72px, 7vw, 96px);
   font-weight: 660;
   line-height: 1.1;
   letter-spacing: -0.068em;
@@ -236,13 +237,15 @@ nav a[aria-current]:after,
   font-weight: 500;
 }
 .launcher {
-  max-width: 818px;
+  max-width: 850px;
   margin: auto;
   padding: 0 24px 18px;
-  background: linear-gradient(112deg, var(--panel), var(--surface) 82%);
-  border-color: var(--rim);
+  background: linear-gradient(115deg, #192426eb, #101317f5 50%, #141c24ed);
+  backdrop-filter: blur(22px);
+  border-color: #405153;
   box-shadow:
-    0 14px 60px var(--shade),
+    0 18px 55px var(--shade),
+    0 0 0 5px #9effee06,
     inset 0 1px var(--light);
   border-radius: 17px;
 }
@@ -251,7 +254,7 @@ nav a[aria-current]:after,
 }
 .source-tabs {
   display: flex;
-  gap: 27px;
+  gap: 0;
   height: 56px;
   margin-bottom: 21px;
   border-bottom: 1px solid var(--rim);
@@ -431,7 +434,7 @@ textarea::placeholder {
   text-decoration: underline;
 }
 .showcase {
-  margin-top: 58px;
+  margin-top: 54px;
 }
 .section-title {
   justify-content: space-between;

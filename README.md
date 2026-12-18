@@ -54,6 +54,12 @@ The pipeline shows seven stages with separate timers. The three specialists can 
 
 ![Live progress on octocat/Hello-World](docs/progress.png)
 
+### Deep-dive on a finding
+
+Open **Deep-dive** and choose a preset or send a question. **Quick · finding** uses the saved finding and bounded excerpts from up to four files with low reasoning effort. It defaults on for new conversations on snapshots over 1.4M estimated tokens. For cross-file questions, **Full audit** continues from the judge with high reasoning effort. On large runs this can take minutes. Switching scope starts a new branch; older replies remain available under **Branch from**.
+
+The drawer shows elapsed time, live model status, and answer text. Only a complete answer is saved. Keep the drawer open until it finishes. **Stop** or closing the drawer disconnects the request. Already submitted work may consume provider allowance. If full history expires, start a new Quick branch using the saved evidence. Mock and showcase runs use local presets.
+
 ### Publish a new snapshot
 
 From `repoxray/backend`, with model access enabled:
@@ -85,7 +91,7 @@ flowchart LR
   Branch --> DB
 ```
 
-“Single-pass” describes the context each reviewer sees. A successful live audit normally makes **four Savant calls** plus one Snap request per surviving finding. Retries can consume additional allowance. All four requests begin with identical repository text and share `repoxray:<run_id>` as `prompt_cache_key`. Different system instructions and provider caching rules may affect reuse. Reported cached tokens come from usage. The first Investigator question references the judge response. Subsequent questions may fork from any saved turn on that finding. Expired provider-side history requires a new live audit.
+“Single-pass” describes the context each reviewer sees. A successful live audit normally makes **four Savant calls** plus one Snap request per surviving finding. Retries can consume additional allowance. All four requests begin with identical repository text and share `repoxray:<run_id>` as `prompt_cache_key`. Different system instructions and provider caching rules may affect reuse. Reported cached tokens come from usage. The first full-context Investigator question references the judge response. Subsequent questions may fork from any saved turn on that finding.
 
 - GitHub input uses HTTPS, a strict host/path allowlist, public IP validation, redirect suppression, isolated Git configuration, a 45-second clone deadline and a monitored 150 MiB ceiling. The monitor can observe transient overshoot; use a filesystem quota for a hard deployment limit. ZIPs are read in memory without extracting paths, with 50 MiB uploaded, 250 MiB expanded and 30,000-entry limits. Repository code is never run.
 - Files are prioritized, numbered and packed in stable path order. `cl100k_base` plus 8% headroom estimates a 3.5M-token snapshot cap. Inspect the manifest for omitted paths. The model's tokenizer can differ. The total estimated request plus reserved output must remain below 3.95M tokens.
@@ -108,7 +114,7 @@ Use the same session cookie for all requests in a run. Only showcase runs are gl
 | GET | `/api/audits/{id}/progress` | Current `progress_snapshot` state or saved progress, scoped to the browser session |
 | POST | `/api/audits/{id}/cancel` | Cancel an active run; completed reports are preserved |
 | GET | `/api/runs/{id}` | Saved results, snippets, manifest, graph, telemetry |
-| GET / POST | `/api/runs/{id}/findings/{finding}/investigate` | Read branches or send `{prompt, preset?, parent_response_id?}` |
+| GET / POST | `/api/runs/{id}/findings/{finding}/investigate` | Read branches or send `{prompt, preset?, parent_response_id?, scope?}`. Scope is `full` (API default) or `finding`; follow-ups inherit the parent scope. Live requests with `Accept: text/event-stream` receive `status`, `heartbeat`, `text`, `complete` or `error` in the JSON data field. |
 | GET | `/api/runs/{id}/export/{format}` | `sarif`, `markdown`, `patch`, `json` |
 
 The patch exporter checks paths and original hunk lines and omits unverified or malformed changes. Review all generated patches and run `git apply --check` in the matching checkout before applying. Overlapping edits may conflict. SARIF keeps unverified reports as notes without fabricated locations.
@@ -158,6 +164,8 @@ Use showcase mode on a public portfolio. Before enabling a shared server key, ad
 The in-memory schedule and 1,024-event SSE replay buffer are process-local. The stream accepts `Last-Event-ID` and sends full progress snapshots on reconnect. Serve `/api/audits/*/stream` without compression or proxy buffering; the API sets `Content-Encoding: identity`, `Cache-Control: private, no-store, no-transform` and `X-Accel-Buffering: no`. Restarts mark interrupted runs failed. Multiple workers need a shared queue, event bus and distributed rate limiter.
 
 ## Screenshots
+
+The launcher adapts [React Bits](THIRD_PARTY.md) animations and Sound Lab cues. Use the pause button to freeze the background or turn on reduced motion in your operating system. Sound effects are off by default. The speaker button saves your preference in this browser.
 
 ![Repository launcher](docs/launcher.png)
 ![Audit workspace](docs/audit.png)
