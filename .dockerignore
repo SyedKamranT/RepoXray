@@ -1,0 +1,12 @@
+*
+!backend/
+backend/*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/
+!backend/scripts/
+!data/
+data/*
+!data/snapshots/
+**/__pycache__/
+**/.env*

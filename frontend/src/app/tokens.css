@@ -1,0 +1,37 @@
+:root {
+  color-scheme: dark;
+  --canvas: #09090b;
+  --surface: #111114;
+  --panel: #16161b;
+  --line: #24242b;
+  --rim: #313137;
+  --hover: #202025;
+  --ink: #f4f4f5;
+  --muted: #9898a6;
+  --sub: #b7b7c1;
+  --faint: #80808e;
+  --black: #061611;
+  --critical: #f43f5e;
+  --high: #f97316;
+  --medium: #eab308;
+  --low: #38bdf8;
+  --verified: #10b981;
+  --mint: #50ebbb;
+  --wave: #39efba;
+  --bright: #80ffda;
+  --amber: #f4bf53;
+  --rose: #ff829a;
+  --wash: rgb(60 241 176 / 8%);
+  --halo: rgb(60 241 176 / 24%);
+  --shade: rgb(0 0 0 / 34%);
+  --veil: rgb(0 0 0 / 65%);
+  --light: rgb(255 255 255 / 4%);
+  --graph: #17171d;
+  --clear: transparent;
+  --fastapi: #12c8b0;
+  --hono: #ff672b;
+  --gin: #46baf7;
+  --field-edge: #65656f;
+  --ui: "Inter Variable", Arial, sans-serif;
+  --mono: "JetBrains Mono Variable", monospace;
+}

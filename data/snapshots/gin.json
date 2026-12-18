@@ -1,0 +1,394 @@
+{
+  "executive_summary": "Illustrative review of gin-gonic/gin. Citations are checked against the packed files. Votes, grades, probabilities and model usage are simulated.",
+  "health_grade": "B",
+  "findings": [
+    {
+      "title": "Mode state published in two independent writes",
+      "category": "concurrency",
+      "severity": "medium",
+      "file_path": "mode.go",
+      "start_line": 77,
+      "end_line": 77,
+      "verbatim_excerpt": "\tmodeName.Store(value)",
+      "related_files": [
+        "mode_test.go",
+        "debug.go"
+      ],
+      "description": "Concurrent SetMode calls can interleave the numeric mode and its display name. This matters only when an application changes modes concurrently.",
+      "attack_or_failure_scenario": "Concurrent SetMode calls can interleave the numeric mode and its display name. This matters only when an application changes modes concurrently.",
+      "fix_guidance": "Keep mode changes in startup or derive both representations from one atomic value.",
+      "cwe_or_tag": "concurrency",
+      "id": "RX-01",
+      "detected_by": [
+        "security",
+        "logic_concurrency",
+        "architecture_drift"
+      ],
+      "agreement_count": 3,
+      "fix_diff": "",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "mode.go": {
+          "start": 17,
+          "code": "const EnvGinMode = \"GIN_MODE\"\n\nconst (\n\t// DebugMode indicates gin mode is debug.\n\tDebugMode = \"debug\"\n\t// ReleaseMode indicates gin mode is release.\n\tReleaseMode = \"release\"\n\t// TestMode indicates gin mode is test.\n\tTestMode = \"test\"\n)\n\nconst (\n\tdebugCode = iota\n\treleaseCode\n\ttestCode\n)\n\n// DefaultWriter is the default io.Writer used by Gin for debug output and\n// middleware output like Logger() or Recovery().\n// Note that both Logger and Recovery provides custom ways to configure their\n// output io.Writer.\n// To support coloring in Windows use:\n//\n//\timport \"github.com/mattn/go-colorable\"\n//\tgin.DefaultWriter = colorable.NewColorableStdout()\nvar DefaultWriter io.Writer = os.Stdout\n\n// DefaultErrorWriter is the default io.Writer used by Gin to debug errors\nvar DefaultErrorWriter io.Writer = os.Stderr\n\nvar (\n\tginMode  int32 = debugCode\n\tmodeName atomic.Value\n)\n\nfunc init() {\n\tmode := os.Getenv(EnvGinMode)\n\tSetMode(mode)\n}\n\n// SetMode sets gin mode according to input string.\nfunc SetMode(value string) {\n\tif value == \"\" {\n\t\tif flag.Lookup(\"test.v\") != nil {\n\t\t\tvalue = TestMode\n\t\t} else {\n\t\t\tvalue = DebugMode\n\t\t}\n\t}\n\n\tswitch value {\n\tcase DebugMode:\n\t\tatomic.StoreInt32(&ginMode, debugCode)\n\tcase ReleaseMode:\n\t\tatomic.StoreInt32(&ginMode, releaseCode)\n\tcase TestMode:\n\t\tatomic.StoreInt32(&ginMode, testCode)\n\tdefault:\n\t\tpanic(\"gin mode unknown: \" + value + \" (available mode: debug release test)\")\n\t}\n\tmodeName.Store(value)\n}\n\n// DisableBindValidation closes the default validator.\nfunc DisableBindValidation() {\n\tbinding.Validator = nil\n}\n\n// EnableJsonDecoderUseNumber sets true for binding.EnableDecoderUseNumber to\n// call the UseNumber method on the JSON Decoder instance.\nfunc EnableJsonDecoderUseNumber() {\n\tbinding.EnableDecoderUseNumber = true\n}\n\n// EnableJsonDecoderDisallowUnknownFields sets true for binding.EnableDecoderDisallowUnknownFields to\n// call the DisallowUnknownFields method on the JSON Decoder instance.\nfunc EnableJsonDecoderDisallowUnknownFields() {\n\tbinding.EnableDecoderDisallowUnknownFields = true\n}\n\n// Mode returns current gin mode.\nfunc Mode() string {\n\treturn modeName.Load().(string)\n}"
+        },
+        "mode_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"os\"\n\t\"sync/atomic\"\n\t\"testing\"\n\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc init() {\n\tos.Setenv(EnvGinMode, TestMode)\n}\n\nfunc TestSetMode(t *testing.T) {\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\tos.Unsetenv(EnvGinMode)\n\n\tSetMode(\"\")\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\n\tSetMode(DebugMode)\n\tassert.Equal(t, int32(debugCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, DebugMode, Mode())\n\n\tSetMode(ReleaseMode)\n\tassert.Equal(t, int32(releaseCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, ReleaseMode, Mode())\n\n\tSetMode(TestMode)\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\n\tassert.Panics(t, func() { SetMode(\"unknown\") })\n}\n\nfunc TestDisableBindValidation(t *testing.T) {\n\tv := binding.Validator\n\tassert.NotNil(t, binding.Validator)\n\tDisableBindValidation()\n\tassert.Nil(t, binding.Validator)\n\tbinding.Validator = v\n}\n\nfunc TestEnableJsonDecoderUseNumber(t *testing.T) {\n\tassert.False(t, binding.EnableDecoderUseNumber)\n\tEnableJsonDecoderUseNumber()\n\tassert.True(t, binding.EnableDecoderUseNumber)\n}\n\nfunc TestEnableJsonDecoderDisallowUnknownFields(t *testing.T) {\n\tassert.False(t, binding.EnableDecoderDisallowUnknownFields)\n\tEnableJsonDecoderDisallowUnknownFields()\n\tassert.True(t, binding.EnableDecoderDisallowUnknownFields)"
+        },
+        "debug.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"fmt\"\n\t\"html/template\"\n\t\"runtime\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync/atomic\"\n)\n\nconst ginSupportMinGoVer = 25\n\nvar runtimeVersion = runtime.Version()\n\n// IsDebugging returns true if the framework is running in debug mode.\n// Use SetMode(gin.ReleaseMode) to disable debug mode.\nfunc IsDebugging() bool {\n\treturn atomic.LoadInt32(&ginMode) == debugCode\n}\n\n// DebugPrintRouteFunc indicates debug log output format.\nvar DebugPrintRouteFunc func(httpMethod, absolutePath, handlerName string, nuHandlers int)\n\n// DebugPrintFunc indicates debug log output format.\nvar DebugPrintFunc func(format string, values ...any)\n\nfunc debugPrintRoute(httpMethod, absolutePath string, handlers HandlersChain) {\n\tif IsDebugging() {\n\t\tnuHandlers := len(handlers)\n\t\thandlerName := nameOfFunction(handlers.Last())\n\t\tif DebugPrintRouteFunc == nil {\n\t\t\tdebugPrint(\n\t\t\t\t\"%-6s %-25s --> %s (%d handlers)\\n\",\n\t\t\t\thttpMethod,\n\t\t\t\tabsolutePath,\n\t\t\t\thandlerName,\n\t\t\t\tnuHandlers,\n\t\t\t)\n\t\t} else {\n\t\t\tDebugPrintRouteFunc(httpMethod, absolutePath, handlerName, nuHandlers)\n\t\t}\n\t}\n}\n\nfunc debugPrintLoadTemplate(tmpl *template.Template) {\n\tif IsDebugging() {\n\t\tvar buf strings.Builder\n\t\tfor _, tmpl := range tmpl.Templates() {\n\t\t\tbuf.WriteString(\"\\t- \")\n\t\t\tbuf.WriteString(tmpl.Name())\n\t\t\tbuf.WriteString(\"\\n\")\n\t\t}\n\t\tdebugPrint(\"Loaded HTML Templates (%d): \\n%s\\n\", len(tmpl.Templates()), buf.String())\n\t}\n}\n"
+        }
+      },
+      "is_real_bug": 0.97,
+      "false_positive_risk": 0.03,
+      "impact_score": 1.4,
+      "impact_confidence": 0.97,
+      "exploitability_impact": 0.4666666666666666,
+      "remediation_effort": 1.6,
+      "fix_urgency": "backlog",
+      "probabilities": {},
+      "needs_human_review": false,
+      "composite_risk_score": 86
+    },
+    {
+      "title": "Writer errors discarded by request logging",
+      "category": "reliability",
+      "severity": "medium",
+      "file_path": "logger.go",
+      "start_line": 312,
+      "end_line": 312,
+      "verbatim_excerpt": "\t\t_, _ = io.WriteString(out, formatter(param))",
+      "related_files": [
+        "logger_test.go",
+        "context.go"
+      ],
+      "description": "A failing output writer can drop log entries without informing the application.",
+      "attack_or_failure_scenario": "A failing output writer can drop log entries without informing the application.",
+      "fix_guidance": "Provide an optional write error callback separate from the failing output stream.",
+      "cwe_or_tag": "reliability",
+      "id": "RX-02",
+      "detected_by": [
+        "logic_concurrency",
+        "architecture_drift"
+      ],
+      "agreement_count": 2,
+      "fix_diff": "",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "logger.go": {
+          "start": 252,
+          "code": "\tif out == nil {\n\t\tout = DefaultWriter\n\t}\n\n\tnotlogged := conf.SkipPaths\n\n\tisTerm := true\n\n\tif w, ok := out.(*os.File); !ok || os.Getenv(\"TERM\") == \"dumb\" ||\n\t\t(!isatty.IsTerminal(w.Fd()) && !isatty.IsCygwinTerminal(w.Fd())) {\n\t\tisTerm = false\n\t}\n\n\tvar skip map[string]struct{}\n\n\tif length := len(notlogged); length > 0 {\n\t\tskip = make(map[string]struct{}, length)\n\n\t\tfor _, path := range notlogged {\n\t\t\tskip[path] = struct{}{}\n\t\t}\n\t}\n\n\treturn func(c *Context) {\n\t\t// Start timer\n\t\tstart := time.Now()\n\t\tpath := c.Request.URL.Path\n\t\traw := c.Request.URL.RawQuery\n\n\t\t// Process request\n\t\tc.Next()\n\n\t\t// Log only when it is not being skipped\n\t\tif _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) {\n\t\t\treturn\n\t\t}\n\n\t\tparam := LogFormatterParams{\n\t\t\tRequest: c.Request,\n\t\t\tisTerm:  isTerm,\n\t\t\tKeys:    c.Keys,\n\t\t}\n\n\t\t// Stop timer\n\t\tparam.TimeStamp = time.Now()\n\t\tparam.Latency = param.TimeStamp.Sub(start)\n\n\t\tparam.ClientIP = c.ClientIP()\n\t\tparam.Method = c.Request.Method\n\t\tparam.StatusCode = c.Writer.Status()\n\t\tparam.ErrorMessage = c.Errors.ByType(ErrorTypePrivate).String()\n\n\t\tparam.BodySize = c.Writer.Size()\n\n\t\tif raw != \"\" && !conf.SkipQueryString {\n\t\t\tpath = path + \"?\" + raw\n\t\t}\n\n\t\tparam.Path = path\n\n\t\t_, _ = io.WriteString(out, formatter(param))\n\t}\n}"
+        },
+        "logger_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc init() {\n\tSetMode(TestMode)\n}\n\nfunc TestLogger(t *testing.T) {\n\tbuffer := new(strings.Builder)\n\trouter := New()\n\trouter.Use(LoggerWithWriter(buffer))\n\trouter.GET(\"/example\", func(c *Context) {})\n\trouter.POST(\"/example\", func(c *Context) {})\n\trouter.PUT(\"/example\", func(c *Context) {})\n\trouter.DELETE(\"/example\", func(c *Context) {})\n\trouter.PATCH(\"/example\", func(c *Context) {})\n\trouter.HEAD(\"/example\", func(c *Context) {})\n\trouter.OPTIONS(\"/example\", func(c *Context) {})\n\n\tPerformRequest(router, http.MethodGet, \"/example?a=100\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodGet)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\tassert.Contains(t, buffer.String(), \"a=100\")\n\n\t// I wrote these first (extending the above) but then realized they are more\n\t// like integration tests because they test the whole logging process rather\n\t// than individual functions. I'm not sure where these should go.\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodPost, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodPost)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodPut, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodPut)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodDelete, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodDelete)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()"
+        },
+        "context.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"log\"\n\t\"maps\"\n\t\"math\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/render\"\n)\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = binding.MIMEJSON\n\tMIMEHTML              = binding.MIMEHTML\n\tMIMEXML               = binding.MIMEXML\n\tMIMEXML2              = binding.MIMEXML2\n\tMIMEPlain             = binding.MIMEPlain\n\tMIMEPOSTForm          = binding.MIMEPOSTForm\n\tMIMEMultipartPOSTForm = binding.MIMEMultipartPOSTForm\n\tMIMEYAML              = binding.MIMEYAML\n\tMIMEYAML2             = binding.MIMEYAML2\n\tMIMETOML              = binding.MIMETOML\n\tMIMEPROTOBUF          = binding.MIMEPROTOBUF\n\tMIMEBSON              = binding.MIMEBSON\n)\n\n// BodyBytesKey indicates a default body bytes key.\nconst BodyBytesKey = \"_gin-gonic/gin/bodybyteskey\"\n\n// ContextKey is the key that a Context returns itself for.\nconst ContextKey = \"_gin-gonic/gin/contextkey\"\n\ntype ContextKeyType int\n\nconst ContextRequestKey ContextKeyType = 0\n\n// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {"
+        }
+      },
+      "is_real_bug": 0.84,
+      "false_positive_risk": 0.16,
+      "impact_score": 1.4,
+      "impact_confidence": 0.84,
+      "exploitability_impact": 0.4666666666666666,
+      "remediation_effort": 1.6,
+      "fix_urgency": "backlog",
+      "probabilities": {},
+      "needs_human_review": false,
+      "composite_risk_score": 71
+    },
+    {
+      "title": "Typed getter hides a mismatched value",
+      "category": "contract_drift",
+      "severity": "low",
+      "file_path": "context.go",
+      "start_line": 314,
+      "end_line": 314,
+      "verbatim_excerpt": "\t\tres, _ = val.(T)",
+      "related_files": [
+        "context_test.go"
+      ],
+      "description": "A failed type assertion returns the zero value. Callers can confuse a missing value with a legitimate zero.",
+      "attack_or_failure_scenario": "A failed type assertion returns the zero value. Callers can confuse a missing value with a legitimate zero.",
+      "fix_guidance": "Document this behavior and use Get with a checked assertion where the distinction matters.",
+      "cwe_or_tag": "contract_drift",
+      "id": "RX-03",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "--- a/context.go\n+++ b/context.go\n@@ -311,7 +311,7 @@\n \n func getTyped[T any](c *Context, key any) (res T) {\n \tif val, ok := c.Get(key); ok && val != nil {\n-\t\tres, _ = val.(T)\n+\t\tres, _ = val.(T) // A type mismatch returns the zero value of T.\n \t}\n \treturn res\n }\n",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "context.go": {
+          "start": 254,
+          "code": "/************************************/\n\n// Error attaches an error to the current context. The error is pushed to a list of errors.\n// It's a good idea to call Error for each error that occurred during the resolution of a request.\n// A middleware can be used to collect all the errors and push them to a database together,\n// print a log, or append it in the HTTP response.\n// Error will panic if err is nil.\nfunc (c *Context) Error(err error) *Error {\n\tif err == nil {\n\t\tpanic(\"err is nil\")\n\t}\n\n\tvar parsedError *Error\n\tok := errors.As(err, &parsedError)\n\tif !ok {\n\t\tparsedError = &Error{\n\t\t\tErr:  err,\n\t\t\tType: ErrorTypePrivate,\n\t\t}\n\t}\n\n\tc.Errors = append(c.Errors, parsedError)\n\treturn parsedError\n}\n\n/************************************/\n/******** METADATA MANAGEMENT********/\n/************************************/\n\n// Set is used to store a new key/value pair exclusively for this context.\n// It also lazy initializes c.Keys if it was not used previously.\nfunc (c *Context) Set(key, value any) {\n\tc.mu.Lock()\n\tdefer c.mu.Unlock()\n\tif c.Keys == nil {\n\t\tc.Keys = make(map[any]any)\n\t}\n\n\tc.Keys[key] = value\n}\n\n// Get returns the value for the given key, ie: (value, true).\n// If the value does not exist it returns (nil, false)\nfunc (c *Context) Get(key any) (value any, exists bool) {\n\tc.mu.RLock()\n\tdefer c.mu.RUnlock()\n\tvalue, exists = c.Keys[key]\n\treturn value, exists\n}\n\n// MustGet returns the value for the given key if it exists, otherwise it panics.\nfunc (c *Context) MustGet(key any) any {\n\tif value, exists := c.Get(key); exists {\n\t\treturn value\n\t}\n\tpanic(fmt.Sprintf(\"key %v does not exist\", key))\n}\n\nfunc getTyped[T any](c *Context, key any) (res T) {\n\tif val, ok := c.Get(key); ok && val != nil {\n\t\tres, _ = val.(T)\n\t}\n\treturn res\n}\n\n// GetString returns the value associated with the key as a string.\nfunc (c *Context) GetString(key any) string {\n\treturn getTyped[string](c, key)\n}\n\n// GetBool returns the value associated with the key as a boolean.\nfunc (c *Context) GetBool(key any) bool {\n\treturn getTyped[bool](c, key)\n}\n\n// GetInt returns the value associated with the key as an integer.\nfunc (c *Context) GetInt(key any) int {\n\treturn getTyped[int](c, key)\n}\n\n// GetInt8 returns the value associated with the key as an integer 8.\nfunc (c *Context) GetInt8(key any) int8 {\n\treturn getTyped[int8](c, key)\n}\n\n// GetInt16 returns the value associated with the key as an integer 16.\nfunc (c *Context) GetInt16(key any) int16 {\n\treturn getTyped[int16](c, key)\n}\n\n// GetInt32 returns the value associated with the key as an integer 32.\nfunc (c *Context) GetInt32(key any) int32 {\n\treturn getTyped[int32](c, key)\n}\n\n// GetInt64 returns the value associated with the key as an integer 64.\nfunc (c *Context) GetInt64(key any) int64 {\n\treturn getTyped[int64](c, key)\n}\n\n// GetUint returns the value associated with the key as an unsigned integer.\nfunc (c *Context) GetUint(key any) uint {\n\treturn getTyped[uint](c, key)\n}\n\n// GetUint8 returns the value associated with the key as an unsigned integer 8.\nfunc (c *Context) GetUint8(key any) uint8 {\n\treturn getTyped[uint8](c, key)\n}\n\n// GetUint16 returns the value associated with the key as an unsigned integer 16.\nfunc (c *Context) GetUint16(key any) uint16 {\n\treturn getTyped[uint16](c, key)\n}\n\n// GetUint32 returns the value associated with the key as an unsigned integer 32.\nfunc (c *Context) GetUint32(key any) uint32 {\n\treturn getTyped[uint32](c, key)\n}\n\n// GetUint64 returns the value associated with the key as an unsigned integer 64."
+        },
+        "context_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"io/fs\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/codec/json\"\n\ttestdata \"github.com/gin-gonic/gin/testdata/protoexample\"\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"go.mongodb.org/mongo-driver/v2/bson\"\n\t\"google.golang.org/protobuf/proto\"\n)\n\nvar _ context.Context = (*Context)(nil)\n\nvar errTestRender = errors.New(\"TestRender\")\n\n// Unit tests TODO\n// func (c *Context) File(filepath string) {\n// func (c *Context) Negotiate(code int, config Negotiate) {\n// BAD case: func (c *Context) Render(code int, render render.Render, obj ...any) {\n// test that information is not leaked when reusing Contexts (using the Pool)\n\nfunc createMultipartRequest() *http.Request {\n\tboundary := \"--testboundary\"\n\tbody := new(bytes.Buffer)\n\tmw := multipart.NewWriter(body)\n\tdefer mw.Close()\n\n\tmust(mw.SetBoundary(boundary))\n\tmust(mw.WriteField(\"foo\", \"bar\"))\n\tmust(mw.WriteField(\"bar\", \"10\"))\n\tmust(mw.WriteField(\"bar\", \"foo2\"))\n\tmust(mw.WriteField(\"array\", \"first\"))\n\tmust(mw.WriteField(\"array\", \"second\"))"
+        }
+      },
+      "is_real_bug": 0.54,
+      "false_positive_risk": 0.46,
+      "impact_score": 0.5,
+      "impact_confidence": 0.54,
+      "exploitability_impact": 0.16666666666666666,
+      "remediation_effort": 0.4,
+      "fix_urgency": "backlog",
+      "probabilities": {},
+      "needs_human_review": true,
+      "composite_risk_score": 35
+    }
+  ],
+  "rejected_candidates": [
+    {
+      "title": "Module has no dedicated test",
+      "origin_pass": "architecture_drift",
+      "reason_rejected": "A filename alone cannot establish missing coverage. Integration tests may exercise this module."
+    }
+  ],
+  "dependency_edges": [
+    {
+      "source_file": "mode.go",
+      "target_file": "mode_test.go",
+      "relation": "Related context",
+      "finding_ids": [
+        "RX-01"
+      ]
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "debug.go",
+      "relation": "Related context",
+      "finding_ids": [
+        "RX-01"
+      ]
+    },
+    {
+      "source_file": "logger.go",
+      "target_file": "logger_test.go",
+      "relation": "Related context",
+      "finding_ids": [
+        "RX-02"
+      ]
+    },
+    {
+      "source_file": "logger.go",
+      "target_file": "context.go",
+      "relation": "Related context",
+      "finding_ids": [
+        "RX-02"
+      ]
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "context_test.go",
+      "relation": "Related context",
+      "finding_ids": [
+        "RX-03"
+      ]
+    }
+  ],
+  "run_id": "demo-gin",
+  "manifest": {
+    "repo": "gin-gonic/gin",
+    "commit": "c46982b",
+    "files_included": 127,
+    "files_omitted": 3,
+    "total_lines": 30544,
+    "tokens": 386604,
+    "truncated_files": [],
+    "excluded_files": [
+      "testdata/certificate/cert.pem",
+      "testdata/certificate/key.pem",
+      "testdata/protoexample/test.pb.go"
+    ],
+    "tree": [
+      ".github/ISSUE_TEMPLATE/bug-report.yaml",
+      ".github/ISSUE_TEMPLATE/config.yml",
+      ".github/ISSUE_TEMPLATE/feature-request.yaml",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      ".github/dependabot.yml",
+      ".github/workflows/codeql.yml",
+      ".github/workflows/gin.yml",
+      ".github/workflows/goreleaser.yml",
+      ".github/workflows/trivy-scan.yml",
+      ".gitignore",
+      ".golangci.yml",
+      ".goreleaser.yaml",
+      "BENCHMARKS.md",
+      "CHANGELOG.md",
+      "CODE_OF_CONDUCT.md",
+      "CONTRIBUTING.md",
+      "LICENSE",
+      "Makefile",
+      "README.md",
+      "auth.go",
+      "auth_test.go",
+      "benchmarks_test.go",
+      "binding/binding.go",
+      "binding/binding_msgpack_test.go",
+      "binding/binding_nomsgpack.go",
+      "binding/binding_test.go",
+      "binding/bson.go",
+      "binding/default_validator.go",
+      "binding/default_validator_benchmark_test.go",
+      "binding/default_validator_test.go",
+      "binding/form.go",
+      "binding/form_mapping.go",
+      "binding/form_mapping_benchmark_test.go",
+      "binding/form_mapping_test.go",
+      "binding/header.go",
+      "binding/json.go",
+      "binding/json_test.go",
+      "binding/msgpack.go",
+      "binding/msgpack_test.go",
+      "binding/multipart_form_mapping.go",
+      "binding/multipart_form_mapping_test.go",
+      "binding/plain.go",
+      "binding/protobuf.go",
+      "binding/query.go",
+      "binding/toml.go",
+      "binding/toml_test.go",
+      "binding/uri.go",
+      "binding/validate_test.go",
+      "binding/xml.go",
+      "binding/xml_test.go",
+      "binding/yaml.go",
+      "binding/yaml_test.go",
+      "codec/json/api.go",
+      "codec/json/go_json.go",
+      "codec/json/json.go",
+      "codec/json/jsoniter.go",
+      "codec/json/sonic.go",
+      "codecov.yml",
+      "context.go",
+      "context_appengine.go",
+      "context_file_test.go",
+      "context_test.go",
+      "debug.go",
+      "debug_test.go",
+      "deprecated.go",
+      "deprecated_test.go",
+      "doc.go",
+      "docs/doc.md",
+      "errors.go",
+      "errors_test.go",
+      "examples/README.md",
+      "fs.go",
+      "fs_test.go",
+      "gin.go",
+      "ginS/README.md",
+      "ginS/gins.go",
+      "ginS/gins_test.go",
+      "gin_integration_test.go",
+      "gin_test.go",
+      "githubapi_test.go",
+      "go.mod",
+      "go.sum",
+      "internal/bytesconv/bytesconv.go",
+      "internal/bytesconv/bytesconv_test.go",
+      "internal/fs/fs.go",
+      "internal/fs/fs_test.go",
+      "logger.go",
+      "logger_test.go",
+      "middleware_test.go",
+      "mode.go",
+      "mode_test.go",
+      "path.go",
+      "path_test.go",
+      "recovery.go",
+      "recovery_test.go",
+      "render/bson.go",
+      "render/data.go",
+      "render/html.go",
+      "render/json.go",
+      "render/msgpack.go",
+      "render/pdf.go",
+      "render/protobuf.go",
+      "render/reader.go",
+      "render/reader_test.go",
+      "render/redirect.go",
+      "render/render.go",
+      "render/render_msgpack_test.go",
+      "render/render_test.go",
+      "render/text.go",
+      "render/toml.go",
+      "render/xml.go",
+      "render/yaml.go",
+      "response_writer.go",
+      "response_writer_test.go",
+      "routergroup.go",
+      "routergroup_test.go",
+      "routes_test.go",
+      "test_helpers.go",
+      "testdata/protoexample/test.proto",
+      "testdata/template/hello.tmpl",
+      "testdata/template/raw.tmpl",
+      "testdata/test_file.txt",
+      "tree.go",
+      "tree_test.go",
+      "utils.go",
+      "utils_test.go",
+      "version.go"
+    ]
+  },
+  "status": "completed",
+  "mode": "mock",
+  "created_at": "2026-12-18T08:52:41.100326+00:00",
+  "telemetry": {
+    "tokens": 386604,
+    "input_tokens": 1548416,
+    "cached_tokens": 1113417,
+    "output_tokens": 4746,
+    "reasoning_tokens": 2373,
+    "snap_tokens": 5773,
+    "ttft": 1.6,
+    "verified_pct": 100.0,
+    "cache_warming": false,
+    "cache_hit": 71.9,
+    "cost": 0.057238,
+    "passes": [
+      {
+        "stage": "security",
+        "input_tokens": 387104,
+        "cached_tokens": 0,
+        "output_tokens": 418,
+        "reasoning_tokens": 209
+      },
+      {
+        "stage": "logic_concurrency",
+        "input_tokens": 387104,
+        "cached_tokens": 371139,
+        "output_tokens": 754,
+        "reasoning_tokens": 377
+      },
+      {
+        "stage": "architecture_drift",
+        "input_tokens": 387104,
+        "cached_tokens": 371139,
+        "output_tokens": 1480,
+        "reasoning_tokens": 740
+      },
+      {
+        "stage": "judge",
+        "input_tokens": 387104,
+        "cached_tokens": 371139,
+        "output_tokens": 2094,
+        "reasoning_tokens": 1047
+      }
+    ]
+  },
+  "showcase": true
+}
