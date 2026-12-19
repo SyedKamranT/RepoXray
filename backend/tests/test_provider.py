@@ -6,12 +6,25 @@ from openai import AsyncOpenAI
 
 from app.config import BASE
 from app.schemas import PASS_SCHEMA
-from app.snap_calibrator import QUESTIONS, calibrate
+from app.snap_calibrator import QUESTIONS, calibrate, validate_distributions
 from app.subq_client import SubQEngine, retry
 
 
+def test_snap_distributions():
+    distribution = {str(i): 0.25 for i in range(4)}
+    data = dict(
+        impact_score=distribution,
+        remediation_effort=distribution,
+        fix_urgency=dict.fromkeys(QUESTIONS["fix_urgency"]["criteria"], 0.25),
+    )
+    validate_distributions(data)
+    for bad in (None, {}, {"0": 1}, {**distribution, "2": float("nan")}, {**distribution, "1": 0.9}):
+        with pytest.raises(ValueError):
+            validate_distributions({**data, "impact_score": bad})
+
+
 @pytest.mark.parametrize(
-    "status,attempts", [(429, 6), (529, 6), (503, 6), (401, 1), (402, 1), (400, 1), (422, 1)]
+    "status,attempts", [(429, 6), (529, 6), (503, 6), (507, 6), (401, 1), (402, 1), (400, 1), (422, 1)]
 )
 async def test_retry(monkeypatch, status, attempts):
     calls = []

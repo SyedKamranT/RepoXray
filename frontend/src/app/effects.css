@@ -269,10 +269,17 @@ nav a:hover svg,
   transform: scale(1.12);
   color: var(--mint);
 }
+.repo-icon.python {
+  color: var(--mint);
+}
+.repo-icon.typescript {
+  color: var(--gin);
+}
 .gallery .repo:has(.hono) {
   --accent: #ff9054;
 }
-.gallery .repo:has(.gin) {
+.gallery .repo:has(.gin),
+.gallery .repo:has(.typescript) {
   --accent: #58c6ff;
 }
 .gallery .repo {

@@ -42,7 +42,31 @@ Refresh the launcher. Submit a public GitHub HTTPS URL, optionally with a branch
 | `showcase_only` | No configured key, mock off | Gallery and exports work immediately. A supplied key permits an individual live run. |
 | `live` | Configured key, mock off | Server credential or an explicit `X-SubQ-API-Key` for that run. |
 
-ZIP and GitHub ingestion still read actual source in mock mode. For a completely local demo, use the bundled snapshots. They contain real source snippets, measured manifest sizes and programmatically verified citations from FastAPI, Hono and Gin. **The bundled findings, grades, votes, model telemetry and scores are illustrative.** See [source notices](data/snapshots/NOTICE.md). Saved snapshots use local investigation presets; free-form chat needs an active live run.
+ZIP and GitHub ingestion still read actual source in mock mode. The gallery loads saved live reviews of p-queue, Gin and Rich without a key. See [source notices](data/snapshots/NOTICE.md). Saved snapshots use local investigation presets; free-form chat needs an active live run.
+
+## Measured benchmarks
+
+Each row pairs one combined Savant review with three independent specialist calls, a consensus judge and Snap calibration on exactly the same packed commit. Consensus ran first. The three consensus jobs shared a rate limiter. TTFT measures time from the first specialist’s request to its first text delta, including model reasoning. Cache shows the share of Savant input tokens served from cache across the consensus passes.
+
+| Repository @ commit | Packed tokens | Cache | TTFT | Findings (1 / consensus) | Judge rejected | Verified (1 / consensus) | Static / trace / both | CI rules | Est. USD (1 / consensus) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sindresorhus/p-queue @ `7f272ab` | 128,862 | 74.1% | 98.17s | 5 / 10 | 0 (0.0%) | 100.0% / 100.0% | 22 / 3 / 4 | 3 | $0.031456 / $0.080238 |
+| gin-gonic/gin @ `c46982b` | 386,604 | 74.6% | 96.05s | 10 / 14 | 1 (5.26%) | 100.0% / 92.9% | 245 / 12 / 0 | 4 | $0.032971 / $0.090245 |
+| Textualize/rich @ `7d14833` | 1,733,923 | 74.9% | 273.03s | 24 / 17 | 0 (0.0%) | 58.3% / 100.0% | 715 / 9 / 11 | 3 | $0.186026 / $0.269534 |
+
+| Repository | Included files | Specialist candidates | Human review flags | Wall time, seconds (1 / consensus) | Cached baseline tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| p-queue | 26 | 11 | 5 | 692.844 / 897.640 | 125,184 |
+| Gin | 127 | 19 | 6 | 613.531 / 684.156 | 377,344 |
+| Rich | 523 | 22 | 9 | 638.296 / 1,501.312 | 0 |
+
+No files were lost to the token cap. Each baseline used the corresponding consensus cache key. The p-queue and Gin baselines ran with a 65,536-token output allowance and reused cached input. Rich’s first baseline exhausted that allowance. Its completed run used a 131,072-token allowance at the same high reasoning effort and reported no cached tokens. Wall times include scheduling and provider latency after packing. Baseline times and costs cover the completed calls only; the interrupted and truncated attempts are excluded.
+
+Run `uv run python scripts/verify_snapshots.py --table` from `backend/` to regenerate the first table. Edge categories are mutually exclusive. “Rejected” counts entries in the judge’s rejection log; the rate divides that count by raw candidates. Merges and rejections are different operations. The judge’s decisions have no independent ground truth. Verification checks the cited text only. One pair per repository cannot establish comparative precision or recall. Cost uses the estimates below, excluding baseline and CI compilation from the consensus total.
+
+Gin RX-09 remains unverified: the excerpt spans `context.go:647–658`, one line longer than the judge’s range. It is flagged for human review and excluded from patches and CI compilation.
+
+Across these commits, 40 of 41 consensus citations verified. The release checks reproduced 997 static imports, matched 104 saved source windows to 64 files, and ran all 10 executable rules with Semgrep CE 1.190.0. Two additional results needed manual review and stay out of the YAML downloads. All 18 proposed patches passed `git apply --check`, individually and in their repository bundles. Seven Rich patches required unchanged context from the pinned source around the proposed edits. Patch applicability does not establish that a fix is correct.
 
 ### Watching an audit
 
@@ -65,24 +89,51 @@ The drawer shows elapsed time, live model status, and answer text. Only a comple
 From `repoxray/backend`, with model access enabled:
 
 ```powershell
-uv run python scripts/precompute_showcase.py --repo https://github.com/octocat/Hello-World --out ../data/snapshots/hello-world.json
+uv run python scripts/precompute_showcase.py --repo https://github.com/sindresorhus/p-queue --with-ablation --compile-top-semgrep 3 --out ../data/new-review.json
+uv run python scripts/run_ablation.py --repo https://github.com/sindresorhus/p-queue --out ../data/paired-review.json
 ```
 
-Replace the URL and filename for your own project. Optional: `--branch main`. This command always runs live, even with `MOCK_SUBQ=true`. It refuses to overwrite an existing file. Check publication rights, excerpts and metadata before sharing. Restart the API to load new JSON files. Cited ranges include up to 60 lines on either side. Related paths without line citations include the start of each file. Server history IDs are excluded.
+These are alternative live commands. Both require mock mode off and a new output path. Use `--branch main` for a branch or repeat `--repo` with an output directory to share one scheduler. To resume interrupted generation, supply the same `--checkpoint-dir` outside the project and the same output filename. The generator checks the commit, manifest and a digest of the packed input before reusing completed steps. Checkpoints contain private response IDs. Delete them after publication.
+
+Review publication rights, excerpts, rule matches and metadata. Place approved JSON in `data/snapshots/`, run `uv run python scripts/verify_snapshots.py` and restart the API. The publication check expects one report per size band (40–150K, 350–900K, 1.4–2.4M), at least 80% verified citations, source windows, usage, a graph, paired metrics and at least three executable rules per report. It rejects secret-like strings and provider history IDs. No pattern scanner can certify the absence of arbitrary secrets.
+
+For an independent source check, put local checkouts at their recorded commits under a single directory, with each folder named after the exact short commit in the table, e.g. `../checkouts/7f272ab/`. With Semgrep CE on `PATH`, run `uv run python scripts/verify_snapshots.py --source-root ../checkouts --table`. This compares every saved source window, regenerates the static imports and runs the exported rules against copies of the cited files. Each rule must match its own cited range without CLI diagnostics. This checks the original examples only; review other matches and add negative tests before enforcing a rule in CI.
+
+### Evidence graph and local CI checks
+
+The graph initially focuses on a linked finding. Choose **All findings** to widen the selection. **All Edges** pages through the complete graph, **Finding Traces Only** shows judge links, and **Static + Findings** adds imports touching cited files. Dashed lines show static imports, severity-colored lines show finding traces, and animated mint lines show both in the same direction. Python uses `ast`, JS/TS uses a relative-import lexer, Go maps local packages to their implementation files, and Rust resolves simple module paths. Dynamic imports, build flags, aliases and macros can make the graph incomplete. A static link indicates a dependency; it cannot establish runtime reachability.
+
+In **Code & diff**, select a verified finding and open **Compile CI Rule (Semgrep)**. On a private run, **Compile with Savant** makes a separate model call from the judge response and saves the result in SQLite. On a gallery run, select a finding labeled **[CI rule]**. The app parses a restricted search-only YAML format and runs `semgrep --validate --config` when Semgrep is on the backend PATH. Without the CLI the badge explicitly reports structural checks only. Confirmation of syntax does not guarantee an accurate match. Manual-only results stay out of exports.
+
+Choose **Export → Semgrep Rules (.yml)**. In a checkout with Semgrep CE installed, review matches locally:
+
+```sh
+semgrep --validate --config repoxray-rules.yml
+semgrep --config repoxray-rules.yml .
+```
+
+Add `--error` to fail CI on matches once the checks have been reviewed. Local checks make no model calls and cost zero model tokens.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   UI[Next.js] -->|GitHub / ZIP| API[FastAPI]
-  API --> Pack[Numbered snapshot]
+  API --> Pack[Numbered snapshot / Savant 1.4 / 4M context]
+  Pack --> Static[Python AST and JS, Go, Rust imports]
   Pack --> Config[Configuration]
   Pack --> Logic[Concurrency and logic]
   Pack --> Contracts[Contract drift]
   Config & Logic & Contracts --> Judge[Savant judge]
   Pack --> Judge
   Judge --> Verify[Python evidence checks]
-  Verify --> Snap[Snap per finding]
+  Static & Judge --> Graph[Hybrid evidence graph]
+  Verify --> Snap[Snap 1.3 per finding]
+  Verify --> Rules[Semgrep CI compiler / YAML and CLI checks]
+  Graph & Rules --> DB
+  Pack --> Baseline[Optional one-pass baseline]
+  Baseline & Snap --> Metrics[Paired ablation]
+  Metrics --> DB
   Snap --> DB[(SQLite WAL)]
   DB --> API
   Gallery[Read-only JSON] --> API
@@ -91,14 +142,14 @@ flowchart LR
   Branch --> DB
 ```
 
-“Single-pass” describes the context each reviewer sees. A successful live audit normally makes **four Savant calls** plus one Snap request per surviving finding. Retries can consume additional allowance. All four requests begin with identical repository text and share `repoxray:<run_id>` as `prompt_cache_key`. Different system instructions and provider caching rules may affect reuse. Reported cached tokens come from usage. The first full-context Investigator question references the judge response. Subsequent questions may fork from any saved turn on that finding.
+“Single-pass” describes the context each reviewer sees. A successful live audit normally makes **four Savant calls** plus one Snap request per surviving finding. Retries can consume additional allowance. The four initial requests share the same instructions, byte-identical repository prefix and `repoxray:<run_id>` cache key. Reviewer tasks follow the snapshot. The provider determines reuse; cached tokens come from usage. The first full-context Investigator question references the judge response. Subsequent questions may fork from any saved turn on that finding.
 
 - GitHub input uses HTTPS, a strict host/path allowlist, public IP validation, redirect suppression, isolated Git configuration, a 45-second clone deadline and a monitored 150 MiB ceiling. The monitor can observe transient overshoot; use a filesystem quota for a hard deployment limit. ZIPs are read in memory without extracting paths, with 50 MiB uploaded, 250 MiB expanded and 30,000-entry limits. Repository code is never run.
 - Files are prioritized, numbered and packed in stable path order. `cl100k_base` plus 8% headroom estimates a 3.5M-token snapshot cap. Inspect the manifest for omitted paths. The model's tokenizer can differ. The total estimated request plus reserved output must remain below 3.95M tokens.
 - `subq-savant-1.4` shares its output allowance between reasoning and the answer. Specialists reserve 32,768 tokens for snapshots up to 1.4M tokens and 65,536 above that. The judge reserves 65,536. Response deadlines are 15 and 30 minutes respectively, starting after admission. Queueing and HTTP retries have a combined one-hour limit per attempt.
-- A shared condition enforces 10 requests in flight and 4.5M concurrent input tokens. Above 1.4M tokens the first reviewer warms the cache before the other two schedule. Above 2.25M the three reviewers run sequentially. Rolling limits also enforce 250 requests, 5M input and 500K output tokens per minute. Conservative reservations can delay large jobs by several minutes. The SSE stream carries progress and heartbeats, without raw model reasoning.
+- A shared condition enforces 10 requests in flight and 4.5M concurrent input tokens. Live reviews from 15K tokens up, including all snapshots over 1.4M, warm the cache with the first reviewer before the other two schedule. Above 2.25M the three reviewers run sequentially. Rolling limits also enforce 250 requests, 5M input and 500K output tokens per minute. Conservative reservations can delay large jobs by several minutes. The SSE stream carries progress and heartbeats, without raw model reasoning. Showcase generation reserves 65,536 output tokens on each consensus pass and 131,072 on the one-pass baseline. A CI rule gets 32,768 tokens and one retry with 65,536 for invalid or truncated output.
 - On [output truncation](https://docs.subq.ai/endpoints/responses-api/#token-limits) (`incomplete` with reason `max_output_tokens`), the affected reviewer or judge retries once from the same input with low reasoning effort, a concise response request and a 65,536-token allowance. Truncated attempts contribute reported usage to telemetry. The app discards incomplete JSON. If the retry also hits its limit, the error page lists unverified candidate summaries from completed specialists when available. There is no grade or export for an incomplete audit. Older failed audits have no saved candidates. A new audit starts from scratch.
-- `subq-snap-1.3` receives compact snippets and up to 40 lines of context on each side, capped at 120K estimated tokens. The app limits Snap to 16 parallel calls, 1,200 RPM and 6M input tokens per minute. HTTP 429, 500, 502, 503, 504 and 529 trigger bounded exponential backoff with jitter, up to six attempts.
+- `subq-snap-1.3` receives compact snippets and up to 40 lines of context on each side, capped at 120K estimated tokens. The app limits Snap to 16 parallel calls, 1,200 RPM and 6M input tokens per minute. HTTP 429 and all 5xx statuses including 529 trigger bounded exponential backoff with jitter, up to six attempts.
 - An exact match or one differing only in normalized horizontal whitespace passes; the displayed match type distinguishes them. Verification checks citation fidelity. It cannot prove behavior. A probability of 0.35–0.65 inclusive, impact confidence below 0.60, or failed verification triggers human review. Risk blends normalized impact (55%) and defect probability (45%), multiplied by 1, 1.15 or 1.30 for consensus. Verified scores use `90 × blend + 5`; unverified ones use `60 × blend`, clamped to 100.
 - Estimated post-preview USD per million tokens: Savant $0.10 uncached input, $0.01 cached, $0.50 output including reasoning; Snap $0.04 input. The `$0.00 Preview` badge assumes free preview pricing. Confirm current plan pricing with SubQ. The estimate covers completed audit calls and reported output-limit usage; follow-up chat, other failed attempts and infrastructure are separate.
 
@@ -115,7 +166,8 @@ Use the same session cookie for all requests in a run. Only showcase runs are gl
 | POST | `/api/audits/{id}/cancel` | Cancel an active run; completed reports are preserved |
 | GET | `/api/runs/{id}` | Saved results, snippets, manifest, graph, telemetry |
 | GET / POST | `/api/runs/{id}/findings/{finding}/investigate` | Read branches or send `{prompt, preset?, parent_response_id?, scope?}`. Scope is `full` (API default) or `finding`; follow-ups inherit the parent scope. Live requests with `Accept: text/event-stream` receive `status`, `heartbeat`, `text`, `complete` or `error` in the JSON data field. |
-| GET | `/api/runs/{id}/export/{format}` | `sarif`, `markdown`, `patch`, `json` |
+| POST | `/api/runs/{id}/findings/{finding}/semgrep` | Retrieve or compile a verified finding’s CI rule. BYO runs require the original key to compile. |
+| GET | `/api/runs/{id}/export/{format}` | `sarif`, `markdown`, `patch`, `json`, `semgrep` (compiled rules only) |
 
 The patch exporter checks paths and original hunk lines and omits unverified or malformed changes. Review all generated patches and run `git apply --check` in the matching checkout before applying. Overlapping edits may conflict. SARIF keeps unverified reports as notes without fabricated locations.
 
@@ -123,8 +175,12 @@ The patch exporter checks paths and original hunk lines and omits unverified or 
 
 ```powershell
 # From backend/
-uv run pytest -q
+uv run pytest -q -W error
 uv run ruff check app scripts tests
+uv run python scripts/verify_snapshots.py --table
+uv run python scripts/source_archive.py
+# Requires a live key, uses provider allowance:
+uv run python scripts/smoke_test_live.py
 ```
 
 ```powershell
@@ -135,7 +191,7 @@ npx.cmd playwright install chromium
 npm.cmd test
 ```
 
-The browser tests require `python` on PATH to construct a ZIP. Set `TEST_CHROME=1` to use installed Chrome, `CAPTURE=1` to refresh screenshots or `TEST_URL` to change the target. The upload test checks for mock mode before submitting code.
+The browser tests require `python` on PATH to construct a ZIP. Set `TEST_CHROME=1` to use installed Chrome, `CAPTURE=1` to refresh screenshots or `TEST_URL` to change the target. The upload test checks for mock mode before submitting code. For a second run against a key-free backend set `KEY_FREE=1` and use `npm.cmd test -- --grep "saved live gallery"`; this also asserts that no key is configured.
 
 ## Deploy
 
@@ -149,13 +205,16 @@ docker compose --env-file ../.env up --build
 
 Compose builds the API from the project root, mounts snapshots read-only and persists SQLite in the `audits` volume. The frontend proxies to `backend:8000`. Review firewall, allowed origins and host binding before exposing the app.
 
-### Render or Fly.io backend
+### Render, Railway or Fly.io backend
 
-Use `repoxray/` as the build context and `backend/Dockerfile` as the Dockerfile. Run one instance with one Uvicorn worker on port 8000. Set health checks to `/api/health`. Mount a writable persistent disk at `/srv/history` for UID 10001 or set `REPOXRAY_DB` to a path on a writable volume. Keep snapshots in the image or mount them at `/srv/data/snapshots`. On Fly, set `internal_port = 8000` and keep the machine running during audits. On Render, use a Docker Web Service with a persistent disk. Allow outbound HTTPS to GitHub and SubQ. Budget several GiB of RAM for large repositories.
+1. Connect the repository root as Docker build context and `backend/Dockerfile` as Dockerfile. Run one instance, one worker, port 8000. Set health checks to `/api/health`.
+2. Leave `SUBQ_API_KEY` unset and set `MOCK_SUBQ=false`. Set `CORS_ORIGINS` to the exact public frontend origin. Use a writable persistent disk at `/srv/history` for UID 10001 or set `REPOXRAY_DB` to a writable volume path. The image includes the snapshots at `/srv/data/snapshots`.
+3. On Render use a Docker Web Service. On Railway set `RAILWAY_DOCKERFILE_PATH=backend/Dockerfile` and route the public domain to port 8000. On Fly set `internal_port = 8000` and disable idle shutdown for live jobs. Allow outbound HTTPS to GitHub and SubQ for BYO audits and budget several GiB of RAM for large runs.
+4. Verify `/api/health` returns `showcase_only` with `key_configured: false` and `/api/showcase` lists three reports. For a private live run the user can enter their own key; the UI sends it as `X-SubQ-API-Key` only to the API.
 
 ### Vercel frontend
 
-Set the Vercel project root to `repoxray/frontend` and use `npm run build`. Set `BACKEND_URL` at build time to the HTTPS API origin, without a trailing slash. Set `CORS_ORIGINS` on the API to the exact HTTPS frontend origin. For large uploads and long-lived calls, assign same-site domains such as `app.example.org` and `api.example.org` and set `NEXT_PUBLIC_API_URL=https://api.example.org` at build time to bypass proxy limits. Avoid unrelated domains for direct access: the HttpOnly session uses `SameSite=Lax`. Disable response buffering for SSE and allow long timeouts. Never set a public key variable.
+Import the GitHub repository in Vercel, choose `frontend` as Root Directory, select Next.js and use `npm run build`. Set `BACKEND_URL` at build time to the HTTPS API origin without a trailing slash. Deploy and check `/api/health` through Vercel. For large uploads and long-lived calls, assign same-site domains such as `app.example.org` and `api.example.org` and set `NEXT_PUBLIC_API_URL=https://api.example.org` at build time to bypass proxy limits. Avoid unrelated domains for direct access: the HttpOnly session uses `SameSite=Lax`. Disable response buffering for SSE and allow long timeouts. Never set a public key variable.
 
 ### Operational boundaries
 

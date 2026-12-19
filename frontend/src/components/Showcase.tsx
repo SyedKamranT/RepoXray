@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   Zap,
 } from "lucide-react";
-import { siFastapi, siGin, siHono } from "simple-icons";
+import { siFastapi, siGin, siHono, siTypescript, siPython } from "simple-icons";
 import { useEffect, useState } from "react";
 import { api, compact, number, pct } from "@/lib/api";
 import type { Summary } from "@/lib/types";
@@ -23,7 +23,11 @@ export function RepoIcon({ repo }: { repo: string }) {
         ? siGin
         : repo === "honojs/hono"
           ? siHono
-          : null;
+          : repo === "Textualize/rich"
+            ? siPython
+            : repo === "sindresorhus/p-queue"
+              ? siTypescript
+              : null;
   return (
     <span className={"repo-icon " + logo?.slug}>
       {logo ? (

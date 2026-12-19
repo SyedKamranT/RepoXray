@@ -19,6 +19,7 @@ SAVANT = "subq-savant-1.4"
 SNAP = "subq-snap-1.3"
 PACK_CAP = 3_500_000
 WARM = 1_400_000
+CACHE_MIN = 15_000
 IN_FLIGHT = 4_500_000
 MB = 1024**2
 ZIP_LIMIT = 50 * MB

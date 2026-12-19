@@ -9,6 +9,7 @@ from .mock_provider import mock_review, mock_score
 from .repo_packer import count
 from .schemas import JUDGE_SCHEMA, PASS_SCHEMA, SPECIALISTS, Consensus, PassFindings
 from .snap_calibrator import QUESTIONS, calibrate, state_for
+from .static_graph import merge_edges
 from .subq_client import OutputLimit, ProviderError, SubQEngine, specialists
 
 
@@ -58,7 +59,9 @@ def excerpts(f, files):
     return snippets
 
 
-async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0.32):
+async def audit(
+    run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0.32, extra_headroom=False
+):
     await emit("stage_started", stage="pack", message="Preparing repository snapshot.")
     try:
         async with asyncio.timeout(300):
@@ -67,7 +70,11 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
         raise ProviderError(
             "Packing exceeded five minutes. Try a smaller ZIP or exclude generated files."
         ) from exc
-    if any(secret and secret in packed.prefix for secret in (key, cfg.KEY)):
+    protected = {s for s in (key, cfg.KEY) if s}
+    if any(
+        secret in packed.prefix or secret in json.dumps(packed.manifest, ensure_ascii=False)
+        for secret in protected
+    ):
         raise ProviderError("Remove API credentials from the repository before review.")
     manifest = packed.manifest
     tokens = manifest["tokens"]
@@ -88,7 +95,7 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
         snap_tokens=0,
         ttft=None,
         verified_pct=None,
-        cache_warming=tokens > cfg.WARM,
+        cache_warming=(not mock and tokens >= cfg.CACHE_MIN) or tokens > cfg.WARM,
     )
     await emit("telemetry_update", telemetry=metrics(t), repo=manifest["repo"])
     engine = None if mock else await asyncio.to_thread(SubQEngine, key)
@@ -105,7 +112,7 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
     async def run(i, results=None):
         stage = stages[i]
         message = "Reviewing the snapshot."
-        if i == 0 and tokens > cfg.WARM:
+        if i == 0 and t["cache_warming"]:
             message = (
                 "Large snapshot. Running one specialist at a time to stay within the in-flight token limit."
                 if tokens * 2 > cfg.IN_FLIGHT
@@ -145,19 +152,19 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
                 ),
             )
         else:
+            task = (prompts.JUDGE if i == 3 else prompts.PASSES[i]) + prompts.COMPACT
             suffix = (
-                "\n\nEND SNAPSHOT\nReview as " + stage
+                "Review as " + stage
                 if i < 3
-                else "\n\nEND SNAPSHOT\nJudge these candidates:\n"
-                + json.dumps(results, ensure_ascii=False)
+                else "Judge these candidates:\n" + json.dumps(results, ensure_ascii=False)
             )
-            instructions = (prompts.JUDGE if i == 3 else prompts.PASSES[i]) + prompts.COMPACT
-            user_input = packed.prefix + suffix
+            instructions = prompts.SHARED
+            user_input = packed.prefix + "\n\nEND SNAPSHOT\n" + task + suffix
             for attempt in (1, 2):
-                limit = 65536 if i == 3 or tokens > cfg.WARM or attempt == 2 else 32768
+                limit = 65536 if extra_headroom or i == 3 or tokens > cfg.WARM or attempt == 2 else 32768
                 try:
                     data = await engine.analyze_long_context(
-                        instructions=instructions + prompts.BOUNDARY,
+                        instructions=instructions,
                         user_input=user_input,
                         cache_key="repoxray:" + run_id,
                         json_schema=JUDGE_SCHEMA if i == 3 else PASS_SCHEMA,
@@ -186,6 +193,8 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
                         "Completed passes are retained.",
                     )
                     instructions += prompts.RETRY_JUDGE if i == 3 else prompts.RETRY_SPECIALIST
+        if protected and any(s in json.dumps(data["parsed"], ensure_ascii=False) for s in protected):
+            raise ProviderError("Credential in model response. Review discarded.")
         obj = (Consensus if i == 3 else PassFindings).model_validate(data["parsed"]).model_dump()
         if i < 3 and obj["specialist"] != stage:
             raise ProviderError("Mismatched specialist response.")
@@ -206,7 +215,7 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
         return (obj, data) if i == 3 else obj
 
     try:
-        results = await specialists(tokens, run)
+        results = await specialists(tokens, run, warm=t["cache_warming"])
         result, judge = await run(3, results)
         await emit(
             "stage_started",
@@ -218,11 +227,9 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
             f["evidence_verified"], f["match"] = verify(f, packed.files)
             f["fix_diff"] = safe_patch(f, packed.files)
             f["sources"] = excerpts(f, packed.files)
-        result["dependency_edges"] = [
-            e
-            for e in result["dependency_edges"]
-            if e["source_file"] in packed.files and e["target_file"] in packed.files
-        ]
+        result["dependency_edges"] = await asyncio.to_thread(
+            merge_edges, packed.files, result["dependency_edges"]
+        )
         if findings:
             t["verified_pct"] = round(
                 100 * sum(f["evidence_verified"] for f in findings) / len(findings), 1
@@ -286,7 +293,13 @@ async def audit(run_id, loader, key, emit, *, mock=False, fixtures=None, delay=0
             status="completed",
             mode="mock" if mock else "live",
             created_at=datetime.now(timezone.utc).isoformat(),
-            telemetry={**metrics(t), "passes": usage},
+            telemetry={
+                **metrics(t),
+                "passes": usage,
+                "total_input_tokens": t["input_tokens"] + t["snap_tokens"],
+                "models": [] if mock else [cfg.SAVANT] + ([cfg.SNAP] if scored else []),
+                "candidate_count": sum(len(r["findings"]) for r in results),
+            },
             pass4_response_id=judge["response_id"],
             history_tokens=sum(judge["usage"][k] for k in ("input_tokens", "output_tokens")),
         )

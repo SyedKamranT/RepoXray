@@ -1,10 +1,10 @@
 The example snapshots contain excerpts from these MIT-licensed projects:
 
-- [FastAPI](https://github.com/fastapi/fastapi/tree/be15411) — Copyright (c) 2018 Sebastián Ramírez
-- [Hono](https://github.com/honojs/hono/tree/aa9467b) — Copyright (c) 2021 - present, Yusuke Wada and Hono contributors
+- [p-queue](https://github.com/sindresorhus/p-queue/tree/7f272ab) — Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 - [Gin](https://github.com/gin-gonic/gin/tree/c46982b) — Copyright (c) 2014-present Manuel Martínez-Almeida
+- [Rich](https://github.com/Textualize/rich/tree/7d14833) — Copyright (c) 2020 Will McGugan
 
-The simulated findings, scores and grades are examples created for RepoXray. They do not represent assessments by these projects or by SubQ.
+RepoXray generated these reviews with SubQ. The projects have not endorsed the assessments. Treat findings as hypotheses for human review.
 
 ## The MIT License (MIT)
 

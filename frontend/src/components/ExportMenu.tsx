@@ -16,9 +16,21 @@ export default function ExportMenu({ run }: { run: Run }) {
             sarif: "SARIF 2.1.0",
             markdown: "Markdown report",
             patch: "Unified patch",
+            semgrep: "Semgrep Rules (.yml)",
             json: "Raw JSON",
           }).map(([fmt, name]) =>
-            fmt === "patch" && !run.findings.some((f) => f.fix_diff) ? (
+            fmt === "semgrep" &&
+            !Object.values(run.semgrep_rules ?? {}).some(
+              (r) => r.validation_method,
+            ) ? (
+              <Menu.Item
+                key={fmt}
+                disabled
+                title="Compile a CI rule from Code & diff first"
+              >
+                {name} · 0
+              </Menu.Item>
+            ) : fmt === "patch" && !run.findings.some((f) => f.fix_diff) ? (
               <Menu.Item key={fmt} disabled>
                 No patches available
               </Menu.Item>

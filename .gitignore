@@ -6,6 +6,8 @@
 frontend/next-env.d.ts
 .venv/
 *.sqlite*
+*.private
+*.partial
 __pycache__/
 .pytest_cache/
 node_modules/

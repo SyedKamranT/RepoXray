@@ -53,8 +53,8 @@ export function Help({ children }: { children: React.ReactNode }) {
           <p>
             Live reviews send source to SubQ. Only submit authorized code
             stripped of secrets. History and cited excerpts are saved on the
-            server for this browser. Mock runs and the bundled examples use
-            simulated reviews.
+            server for this browser. The gallery contains saved live audits.
+            Only mock runs use simulated reviews.
           </p>
         </Dialog.Content>
       </Dialog.Portal>

@@ -8,9 +8,93 @@ import {
   YAxis,
   Tooltip,
 } from "recharts";
-import { compact, number, money } from "@/lib/api";
+import { compact, number, money, pct } from "@/lib/api";
 import { levels, label } from "@/lib/risk";
-import type { Run } from "@/lib/types";
+import type { Run, Ablation } from "@/lib/types";
+
+function Comparison({ a }: { a: Ablation }) {
+  const rows = [
+    ["Findings", a.baseline_finding_count, a.consensus_finding_count],
+    [
+      "Verified citations",
+      pct(a.baseline_evidence_verified_pct),
+      pct(a.consensus_evidence_verified_pct),
+    ],
+    [
+      "Judge rejections",
+      "—",
+      `${a.pass4_rejected_false_positives} (${pct(a.rejection_rate_pct)})`,
+    ],
+    ["Snap review flags", "—", a.snap_flagged_for_human_review_count],
+    [
+      "Cached input",
+      pct(
+        Math.round(
+          (1000 * a.baseline_usage.cached_tokens) /
+            Math.max(1, a.baseline_usage.input_tokens),
+        ) / 10,
+      ),
+      pct(a.cache_hit_ratio_pct),
+    ],
+    [
+      "Wall time",
+      `${a.baseline_latency_s.toFixed(1)}s`,
+      `${a.consensus_latency_s.toFixed(1)}s`,
+    ],
+    [
+      "Estimated cost",
+      `$${a.baseline_est_cost_usd.toFixed(5)}`,
+      `$${a.consensus_est_cost_usd.toFixed(5)}`,
+    ],
+  ];
+  return (
+    <section className="ablation">
+      <h2>Empirical Ablation: 1-Pass vs. RepoXray Consensus</h2>
+      <p>
+        Same source snapshot. One combined review compared with three
+        specialists, a judge and Snap. Rejections are judge decisions; citation
+        matches alone cannot establish accuracy.
+      </p>
+      <div className="ablation-grid">
+        <div className="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>1-pass</th>
+                <th>Consensus</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([label, first, second]) => (
+                <tr key={label}>
+                  <td>{label}</td>
+                  <td>{first}</td>
+                  <td>{second}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Chart
+          title="Reported findings"
+          data={[
+            {
+              name: "1-pass",
+              count: a.baseline_finding_count,
+              color: "var(--low)",
+            },
+            {
+              name: "Consensus",
+              count: a.consensus_finding_count,
+              color: "var(--mint)",
+            },
+          ]}
+        />
+      </div>
+    </section>
+  );
+}
 function Chart({
   title,
   data,
@@ -70,6 +154,7 @@ export default function TelemetryView({ run: r }: { run: Run }) {
     <div className="analysis">
       <h2>Judge summary</h2>
       <p>{r.executive_summary}</p>
+      {r.ablation_metrics && <Comparison a={r.ablation_metrics} />}
       <div className="charts">
         <Chart
           title="Severity"

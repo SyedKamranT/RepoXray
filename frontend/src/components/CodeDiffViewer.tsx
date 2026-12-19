@@ -7,7 +7,8 @@ import {
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
-import type { Finding } from "@/lib/types";
+import type { Finding, Run, CIRule } from "@/lib/types";
+import { api, keyHeader, memoryKey } from "@/lib/api";
 import type { ThemedToken } from "shiki";
 
 const languages: Record<string, string> = {
@@ -148,10 +149,14 @@ function splitPatch(diff: string) {
 
 export default function CodeDiffViewer({
   f,
+  run,
+  onCompiled,
   initial,
   investigate,
 }: {
   f: Finding;
+  run: Run;
+  onCompiled: () => void;
   initial?: string;
   investigate: (f: Finding) => void;
 }) {
@@ -197,23 +202,25 @@ export default function CodeDiffViewer({
       </div>
       <div className="panel code-panel">
         <div className="toolbar">
-          <div className="flex gap-4">
-            {["Source", "Unified", "Split"].map((m) => (
-              <button
-                key={m}
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
-              >
-                {m}
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-4">
+            {["Source", "Unified", "Split", "Compile CI Rule (Semgrep)"].map(
+              (m) => (
+                <button
+                  key={m}
+                  aria-pressed={mode === m}
+                  onClick={() => setMode(m)}
+                >
+                  {m}
+                </button>
+              ),
+            )}
           </div>
           {mode === "Source" ? (
             <span className={f.evidence_verified ? "mint" : "amber"}>
               {f.evidence_verified ? <ShieldCheck /> : <ShieldQuestion />}
               Citation: {f.match}
             </span>
-          ) : (
+          ) : mode.startsWith("Compile") ? null : (
             f.fix_diff && (
               <button onClick={copyPatch}>
                 {copy === "Copied" ? <Check /> : <Copy />}
@@ -222,7 +229,9 @@ export default function CodeDiffViewer({
             )
           )}
         </div>
-        {mode === "Source" ? (
+        {mode.startsWith("Compile") ? (
+          <RuleView run={run} f={f} onCompiled={onCompiled} />
+        ) : mode === "Source" ? (
           snippet ? (
             <Source
               text={snippet.code}
@@ -257,6 +266,130 @@ export default function CodeDiffViewer({
         <p>{f.fix_guidance}</p>
         <h3>Failure scenario</h3>
         <p>{f.attack_or_failure_scenario}</p>
+      </div>
+    </div>
+  );
+}
+
+function RuleView({
+  run,
+  f,
+  onCompiled,
+}: {
+  run: Run;
+  f: Finding;
+  onCompiled: () => void;
+}) {
+  const [pending, setPending] = useState(false),
+    [error, setError] = useState(""),
+    [copy, setCopy] = useState("Copy YAML");
+  const [key, setKey] = useState(memoryKey());
+  const [result, setResult] = useState<CIRule>();
+  const rule = run.semgrep_rules?.[f.id] ?? result;
+  async function compile() {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const data = await api<CIRule>(
+        `runs/${run.run_id}/findings/${encodeURIComponent(f.id)}/semgrep`,
+        {
+          method: "POST",
+          headers: keyHeader(run.byok ? key : ""),
+        },
+      );
+      if (run.byok) memoryKey(key);
+      setResult(data);
+      onCompiled();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  if (!f.evidence_verified)
+    return <div className="empty">A verified source citation is required.</div>;
+  if (!rule && (run.showcase || run.mode === "mock"))
+    return (
+      <div className="empty">
+        {run.showcase
+          ? "Select a finding marked [CI rule] in Code & diff to view its saved YAML."
+          : "Rule compilation requires a live audit."}
+      </div>
+    );
+  if (!rule)
+    return (
+      <div className="rule-details">
+        <p>
+          Compile once with Savant using the full audit context. Running the
+          exported rule locally uses no model tokens.
+        </p>
+        {run.byok && (
+          <input
+            className="field"
+            type="password"
+            autoComplete="off"
+            placeholder="Original SubQ key"
+            aria-label="SubQ key"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+        )}
+        <button
+          className="btn dive"
+          disabled={pending || (run.byok && !key.trim())}
+          onClick={compile}
+        >
+          {pending ? "Compiling and validating…" : "Compile with Savant"}
+        </button>
+        {error && (
+          <p role="alert" className="notice">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  if (!rule.validation_method)
+    return (
+      <div className="rule-details">
+        Manual review required. {rule.explanation}
+      </div>
+    );
+  return (
+    <div className="rule-view">
+      <div className="rule-details">
+        <div className="flex flex-wrap items-center gap-3">
+          <strong className="mint">
+            VALIDATED ·{" "}
+            {rule.validation_method === "semgrep_cli"
+              ? "Semgrep CLI"
+              : "YAML structure only"}
+          </strong>
+          <span>{rule.enforceability} enforceability</span>
+          <button
+            className="btn ml-auto"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(rule.yaml_content);
+                setCopy("Copied");
+              } catch {
+                setCopy("Copy failed");
+              }
+            }}
+          >
+            <Copy />
+            {copy}
+          </button>
+        </div>
+        <p>{rule.explanation}</p>
+      </div>
+      <Source path="repoxray-rules.yml" text={rule.yaml_content} f={f} />
+      <div className="rule-details">
+        <code>semgrep --config repoxray-rules.yml .</code>
+        <p>
+          Download the bundle from Export. Review matches before adding{" "}
+          <code>--error</code> to block CI.
+        </p>
       </div>
     </div>
   );

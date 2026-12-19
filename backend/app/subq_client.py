@@ -98,12 +98,12 @@ savant_budget = Budget()
 snap_budget = Budget(16, 6_000_000, 1200, 6_000_000, 0)
 
 
-async def specialists(tokens, run):
+async def specialists(tokens, run, *, warm=False):
     # If even two bare snapshots cannot fit, avoid charging the next review's
     # deadline for the entire preceding pass or starting it during a retry.
     if 2 * tokens > IN_FLIGHT:
         return [await run(i) for i in range(3)]
-    first = [await run(0)] if tokens > WARM else []
+    first = [await run(0)] if warm or tokens > WARM else []
     async with asyncio.TaskGroup() as group:
         tasks = [group.create_task(run(i)) for i in range(len(first), 3)]
     return first + [t.result() for t in tasks]
@@ -115,7 +115,7 @@ async def retry(call, notify=None):
             return await call()
         except (APIStatusError, httpx.HTTPStatusError) as exc:
             status = exc.response.status_code
-            if status not in (429, 500, 502, 503, 504, 529) or attempt == 5:
+            if (status != 429 and not 500 <= status < 600) or attempt == 5:
                 raise
             delay = min(30.0, 2**attempt * 0.8) + random.uniform(0.1, 0.9)
             if notify:
@@ -156,6 +156,8 @@ class SubQEngine:
         notify=None,
         on_text=None,
     ):
+        if reasoning_effort not in ("low", "high", "max"):
+            raise ValueError("Unsupported Savant reasoning effort.")
         kwargs = dict(
             model=SAVANT,
             input=user_input,

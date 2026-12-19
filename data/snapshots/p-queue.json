@@ -1,0 +1,1089 @@
+{
+  "executive_summary": "Judged 11 candidates from the security, logic/concurrency, and architecture passes against the snapshot. Two duplicate-id reports were merged into one canonical finding; 10 findings survive, mostly low-severity contract and supply-chain hardening gaps. The core queue state machine (pending accounting, abort rollback, interval windows, shared signal listeners) held up under inspection, so no high-severity runtime defect is confirmed.",
+  "health_grade": "B",
+  "findings": [
+    {
+      "title": "CI installs unpinned dependencies with `npm install` and no committed lockfile",
+      "category": "security",
+      "severity": "medium",
+      "file_path": ".github/workflows/main.yml",
+      "start_line": 21,
+      "end_line": 21,
+      "verbatim_excerpt": "      - run: npm install",
+      "related_files": [
+        "package.json",
+        ".gitignore"
+      ],
+      "description": "The workflow installs with `npm install`, no lockfile is committed (`.gitignore` ignores only `yarn.lock`), and every devDependency is a caret range, so each run resolves a different dependency tree.",
+      "attack_or_failure_scenario": "A compromised or broken transitive release matching a caret range runs its install scripts in CI with the workflow token, and the same commit can pass one day and fail or misbehave the next.",
+      "fix_guidance": "Commit `package-lock.json`, use `npm ci`, and add a `packageManager` field.",
+      "cwe_or_tag": "CWE-829",
+      "id": "RX-02",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "--- a/.github/workflows/main.yml\n+++ b/.github/workflows/main.yml\n@@ -19,4 +19,4 @@\n         with:\n           node-version: ${{ matrix.node-version }}\n-      - run: npm install\n+      - run: npm ci\n       - run: npm test\n",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        ".github/workflows/main.yml": {
+          "start": 1,
+          "code": "name: CI\non:\n  - push\n  - pull_request\njobs:\n  test:\n    name: Node.js ${{ matrix.node-version }}\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        node-version:\n          - 26\n          - 24\n          - 22\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with:\n          node-version: ${{ matrix.node-version }}\n      - run: npm install\n      - run: npm test"
+        },
+        "package.json": {
+          "start": 1,
+          "code": "{\n\t\"name\": \"p-queue\",\n\t\"version\": \"10.0.0\",\n\t\"description\": \"Promise queue with concurrency control\",\n\t\"license\": \"MIT\",\n\t\"repository\": \"sindresorhus/p-queue\",\n\t\"funding\": \"https://github.com/sponsors/sindresorhus\",\n\t\"type\": \"module\",\n\t\"exports\": {\n\t\t\".\": {\n\t\t\t\"types\": \"./dist/index.d.ts\",\n\t\t\t\"default\": \"./dist/index.js\"\n\t\t}\n\t},\n\t\"sideEffects\": false,\n\t\"engines\": {\n\t\t\"node\": \">=22\"\n\t},\n\t\"scripts\": {\n\t\t\"build\": \"del-cli dist && tsc\",\n\t\t\"test\": \"xo && node --import=tsx/esm --test --test-timeout=60000 test/*.ts && del-cli dist && tsc && nz\",\n\t\t\"bench\": \"node --import=tsx/esm --experimental-bench --bench bench.ts\",\n\t\t\"prepublishOnly\": \"npm run build\"\n\t},\n\t\"files\": [\n\t\t\"dist\"\n\t],\n\t\"keywords\": [\n\t\t\"promise\",\n\t\t\"queue\",\n\t\t\"enqueue\",\n\t\t\"limit\",\n\t\t\"limited\",\n\t\t\"concurrency\",\n\t\t\"throttle\",\n\t\t\"throat\",\n\t\t\"rate\",\n\t\t\"batch\",\n\t\t\"ratelimit\",\n\t\t\"priority\",\n\t\t\"priorityqueue\",\n\t\t\"fifo\",\n\t\t\"job\",\n\t\t\"task\",\n\t\t\"async\",\n\t\t\"await\",\n\t\t\"promises\",\n\t\t\"bluebird\"\n\t],\n\t\"devDependencies\": {\n\t\t\"@sindresorhus/tsconfig\": \"^8.1.0\",\n\t\t\"@types/node\": \"^26.6.5\",\n\t\t\"del-cli\": \"^8.0.1\",\n\t\t\"delay\": \"^7.0.0\",\n\t\t\"nz\": \"^0.1.0\",\n\t\t\"p-defer\": \"^4.0.1\",\n\t\t\"random-int\": \"^3.1.0\",\n\t\t\"time-span\": \"^5.1.0\",\n\t\t\"tsx\": \"^4.23.15\",\n\t\t\"typescript\": \"^6.0.3\",\n\t\t\"xo\": \"^5.0.1\""
+        },
+        ".gitignore": {
+          "start": 1,
+          "code": "node_modules\nyarn.lock\n.nyc_output\ndist"
+        }
+      },
+      "is_real_bug": 0.9611378908157349,
+      "false_positive_risk": 0.38765060901641846,
+      "impact_score": 1.1483738720417023,
+      "impact_confidence": 0.465892992913723,
+      "exploitability_impact": 0.38279129068056744,
+      "remediation_effort": 0.8943165317177773,
+      "fix_urgency": "this_sprint",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.19286654889583588,
+          "1": 0.578953742980957,
+          "2": 0.11511888355016708,
+          "3": 0.11306078732013702
+        },
+        "remediation_effort": {
+          "0": 0.367129385471344,
+          "1": 0.4365560710430145,
+          "2": 0.13118332624435425,
+          "3": 0.06513126939535141
+        },
+        "fix_urgency": {
+          "block_release": 0.06699186563491821,
+          "this_sprint": 0.4420141279697418,
+          "backlog": 0.1950254887342453,
+          "wont_fix_review": 0.29596853256225586
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 63
+    },
+    {
+      "title": "Aborting a waiting task with a duplicate id can remove a different task from a custom queue, leaving its promise pending forever",
+      "category": "concurrency",
+      "severity": "medium",
+      "file_path": "source/index.ts",
+      "start_line": 743,
+      "end_line": 752,
+      "verbatim_excerpt": "\t\t\t\twaitingTask.stopListeningForAbort = this.#onAbort(signal, () => {\n\t\t\t\t\tthis.#waitingTasks.delete(waitingTask);\n\n\t\t\t\t\tif (this.#queue instanceof PriorityQueue) {\n\t\t\t\t\t\tthis.#queue.remove(run);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tthis.#queue.remove(id);\n\t\t\t\t\t}\n\n\t\t\t\t\treject(signal.reason);",
+      "related_files": [
+        "source/priority-queue.ts",
+        "source/queue.ts",
+        "source/options.ts"
+      ],
+      "description": "For the default PriorityQueue a waiting task is removed by run-function identity, so duplicate ids are safe. For any other queue class only `remove(id)` is available: the aborted task is deleted from `#waitingTasks` and rejected, but the queue may remove a different task with the same id, whose promise then never settles. Merged from the logic and architecture passes.",
+      "attack_or_failure_scenario": "With a custom queue class: `queue.add(fnA, {id: 'x'})` then `queue.add(fnB, {id: 'x', signal})`. Aborting the signal removes fnA's entry and rejects fnB, so fnA's promise stays pending forever.",
+      "fix_guidance": "Track the queue entry per WaitingTask and remove by that identity, or enforce unique ids at `.add()` time.",
+      "cwe_or_tag": "CWE-833",
+      "id": "RX-03",
+      "detected_by": [
+        "logic_concurrency",
+        "architecture_drift"
+      ],
+      "agreement_count": 2,
+      "fix_diff": "",
+      "cross_file_hop_count": 3,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "source/index.ts": {
+          "start": 683,
+          "code": "\n\t\t\t\t\t\tsignal = taskController.signal;\n\t\t\t\t\t}\n\n\t\t\t\t\tlet operation;\n\n\t\t\t\t\tif (signal) {\n\t\t\t\t\t\tconst abortSignal = signal;\n\n\t\t\t\t\t\t// Listen before the task starts, so that an abort while the task starts is not missed, and so that the abort comes before the abort listeners of the task. The abort is first in the race, so it also wins when both are already settled.\n\t\t\t\t\t\tconst abortPromise = new Promise<never>((_resolve, rejectWithReason) => {\n\t\t\t\t\t\t\tstopListeningForAbort = this.#onAbort(abortSignal, () => {\n\t\t\t\t\t\t\t\trejectWithReason(abortSignal.reason);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t});\n\n\t\t\t\t\t\t// The `async` function turns a synchronous throw of the task into a rejection, so that `abortPromise` always has a handler.\n\t\t\t\t\t\toperation = Promise.race([abortPromise, (async () => function_({signal}))()]);\n\t\t\t\t\t} else {\n\t\t\t\t\t\t// A synchronous throw becomes a rejection, so that `error` comes after `active` and after `.add()` returns, like for a task that rejects.\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\toperation = function_({signal});\n\t\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\t\toperation = Promise.reject(error);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\n\t\t\t\t\tconst result = await operation;\n\t\t\t\t\tresolve(result);\n\t\t\t\t\tthis.#emit('completed', result);\n\t\t\t\t} catch (error: unknown) {\n\t\t\t\t\t// Only the task can throw here, because `dispatchEvent()` reports listener errors instead of throwing them.\n\t\t\t\t\t// eslint-disable-next-line unicorn/no-multiple-promise-resolver-calls\n\t\t\t\t\treject(error);\n\t\t\t\t\tthis.#emit('error', error);\n\t\t\t\t} finally {\n\t\t\t\t\tclearTimeout(timeoutId);\n\n\t\t\t\t\t// Clean up abort event listeners\n\t\t\t\t\tstopListeningForAbort?.();\n\t\t\t\t\tstopForwardingAbort?.();\n\n\t\t\t\t\t// Remove from running tasks\n\t\t\t\t\tthis.#runningTasks.delete(runningTask);\n\n\t\t\t\t\t// Use queueMicrotask to prevent deep recursion while maintaining timing\n\t\t\t\t\tqueueMicrotask(() => {\n\t\t\t\t\t\tthis.#next();\n\t\t\t\t\t});\n\t\t\t\t}\n\t\t\t});\n\n\t\t\tconst hasWaitingTasks = this.#queue.size > 0;\n\t\t\tthis.#queue.enqueue(run, options);\n\t\t\twaitingTask.reject = reject;\n\t\t\tthis.#waitingTasks.add(waitingTask);\n\n\t\t\t// Handle abort while task is waiting in the queue\n\t\t\tif (options.signal) {\n\t\t\t\tconst {signal} = options;\n\t\t\t\twaitingTask.stopListeningForAbort = this.#onAbort(signal, () => {\n\t\t\t\t\tthis.#waitingTasks.delete(waitingTask);\n\n\t\t\t\t\tif (this.#queue instanceof PriorityQueue) {\n\t\t\t\t\t\tthis.#queue.remove(run);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tthis.#queue.remove(id);\n\t\t\t\t\t}\n\n\t\t\t\t\treject(signal.reason);\n\t\t\t\t\t// Not only one task: at the end of a window, the first start clears the resume timeout, which would start the others.\n\t\t\t\t\tthis.#processQueue();\n\t\t\t\t\tthis.#emit('next');\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tthis.#emit('add');\n\n\t\t\t// Not only one task: at the end of a window, the first start clears the resume timeout, which would start the others. Only one task without other waiting tasks, so that an `.add()` whose task starts at once does not emit `empty`.\n\t\t\tif (hasWaitingTasks) {\n\t\t\t\tthis.#processQueue();\n\t\t\t} else {\n\t\t\t\tthis.#tryToStartAnother();\n\t\t\t}\n\t\t});\n\t}\n\n\t/**\n\tGet or set the default timeout. A change applies to tasks added after it.\n\n\t@example\n\t```\n\tconst queue = new PQueue({timeout: 5000});\n\n\tqueue.timeout = 10000;\n\t```\n\t*/\n\tget timeout(): number | undefined {\n\t\treturn this.#timeout;\n\t}\n\n\t// Validated here, not only in `.add()`, so that an invalid value throws where it is set, instead of making every later `.add()` reject.\n\tset timeout(timeout: number | undefined) {\n\t\tvalidateTimeout(timeout);\n\t\tthis.#timeout = timeout;\n\t}\n\n\tget concurrency(): number {\n\t\treturn this.#concurrency;\n\t}\n\n\tset concurrency(newConcurrency: number) {\n\t\tvalidateLimit('concurrency', newConcurrency);\n\n\t\tthis.#concurrency = newConcurrency;\n\n\t\tthis.#processWaitingTasks();\n\t}\n\n\t/**\n\tChanges the priority of a waiting task, found by its `id`. Throws a `ReferenceError` if no waiting task has that `id`, for example because it already started. Throws a `TypeError` if `priority` is not a finite number. Tasks only wait when the queue has a `concurrency` limit, is paused, or is rate-limited.\n\n\t@example\n\t```\n\t// Raise the priority to run a task earlier\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => '🦄', {priority: 1});"
+        },
+        "source/priority-queue.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport lowerBound from './lower-bound.js';\nimport {type QueueAddOptions} from './options.js';\n\nconst compactionThreshold = 100;\n\nexport type PriorityQueueOptions = {\n\tpriority?: number | undefined;\n} & QueueAddOptions;\n\nexport default class PriorityQueue implements Queue<RunFunction, PriorityQueueOptions> {\n\t// The slots before `#head` are `undefined`.\n\treadonly #queue: Array<PriorityQueueOptions & {run: RunFunction} | undefined> = [];\n\n\t// The queue is stored as a sorted array, but dequeued slots are left before `#head` until compaction. Only items from `#head` onward are live, which keeps repeated dequeues amortized O(1).\n\t#head = 0;\n\n\t#compact(): void {\n\t\t// Compaction restores the invariant that the whole array is the live sorted range.\n\t\tif (this.#head === 0) {\n\t\t\treturn;\n\t\t}\n\n\t\tthis.#queue.splice(0, this.#head);\n\t\tthis.#head = 0;\n\t}\n\n\t// Only the live items, because a dequeued item with the same id or function is no longer part of the queue.\n\t#findIndex(isMatch: (element: PriorityQueueOptions & {run: RunFunction}) => boolean): number {\n\t\tfor (let index = this.#head; index < this.#queue.length; index++) {\n\t\t\tif (isMatch(this.#queue[index]!)) {\n\t\t\t\treturn index;\n\t\t\t}\n\t\t}\n\n\t\treturn -1;\n\t}\n\n\t// Not `dequeue()`, which a subclass can override, because `remove()` also uses it.\n\t#removeFirst(): RunFunction {\n\t\tconst item = this.#queue[this.#head]!;\n\t\t// Drop the reference, so that the function of the task and what it holds can be garbage collected before compaction.\n\t\tthis.#queue[this.#head] = undefined;\n\t\tthis.#head++;\n\n\t\tif (this.#head === this.#queue.length) {\n\t\t\t// Fully drained queues are reset immediately so the next enqueue starts from a clean array.\n\t\t\tthis.#queue.length = 0;\n\t\t\tthis.#head = 0;\n\t\t} else if (this.#head > compactionThreshold && this.#head > this.#queue.length / 2) {\n\t\t\t// Keep repeated dequeues cheap, but stop the consumed prefix from growing without bound.\n\t\t\tthis.#compact();\n\t\t}\n\n\t\treturn item.run;\n\t}\n\n\tenqueue(run: RunFunction, options?: Partial<PriorityQueueOptions>): void {\n\t\tconst {\n\t\t\tpriority = 0,\n\t\t\tid,"
+        },
+        "source/queue.ts": {
+          "start": 1,
+          "code": "export type RunFunction = () => Promise<unknown>;\n\nexport type Queue<Element, Options> = {\n\tsize: number;\n\tfilter: (options: Readonly<Partial<Options>>) => Element[];\n\tdequeue: () => Element | undefined;\n\tenqueue: (run: Element, options?: Partial<Options>) => void;\n\tsetPriority: (id: string, priority: number) => void;\n\tremove: (id: string) => void;\n};"
+        },
+        "source/options.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport type PriorityQueue from './priority-queue.js';\n\ntype TimeoutOptions = {\n\t/**\n\tThe time in milliseconds a task can run. When the time is up, the `signal` of the task aborts and `.add()` rejects with a `TimeoutError`, which is a `DOMException`. Like with the `signal` option of `.add()`, the concurrency slot is freed, but the task keeps running unless it handles its `signal`.\n\n\tThe time starts when the task starts running, not when it is added. Override it for one task with the `timeout` option of `.add()`.\n\n\tMaximum: `2147483647` (about 24.8 days).\n\n\t@default undefined\n\n\t@example\n\t```\n\timport PQueue, {TimeoutError} from 'p-queue';\n\n\tconst queue = new PQueue({timeout: 5000});\n\n\ttry {\n\t\t// The signal aborts on timeout, which stops the request\n\t\tawait queue.add(({signal}) => fetch('https://sindresorhus.com', {signal}));\n\t} catch (error) {\n\t\tif (error instanceof TimeoutError) {\n\t\t\tconsole.log('The task timed out after 5 seconds');\n\t\t}\n\t}\n\n\t// A longer timeout for this task\n\tawait queue.add(() => slowTask(), {timeout: 10000});\n\n\t// No timeout for this task\n\tawait queue.add(() => verySlowTask(), {timeout: undefined});\n\t```\n\t*/\n\ttimeout?: number | undefined;\n};\n\n// The defaults match `PQueue`, so that `Options` without type arguments is for the default queue. `QueueOptions` is not inferred from `queueClass`, because TypeScript does not infer from a constraint, and a default that infers it with a conditional type would break generic code, which then cannot pass any options to `.add()`.\nexport type Options<QueueType extends Queue<RunFunction, QueueOptions> = PriorityQueue, QueueOptions extends QueueAddOptions = QueueAddOptions> = {\n\t/**\n\tThe maximum number of tasks that run at the same time. Must be an integer or `Infinity`.\n\n\tMinimum: `1`.\n\n\t@default Infinity\n\t*/\n\treadonly concurrency?: number | undefined;\n\n\t/**\n\tWhether tasks start as soon as they are added. If `false`, call `.start()` to start them.\n\n\t@default true\n\t*/\n\treadonly autoStart?: boolean | undefined;\n\n\t/**\n\tA class with `enqueue()`, `dequeue()`, `filter()`, `setPriority()`, and `remove()` methods and a `size` getter. See [Custom QueueClass](https://github.com/sindresorhus/p-queue#custom-queueclass).\n\t*/\n\treadonly queueClass?: (new () => QueueType) | undefined;\n"
+        }
+      },
+      "is_real_bug": 0.9319722056388855,
+      "false_positive_risk": 0.33055245876312256,
+      "impact_score": 0.7616032287478447,
+      "impact_confidence": 0.42810850590467453,
+      "exploitability_impact": 0.2538677429159482,
+      "remediation_effort": 1.396327331662178,
+      "fix_urgency": "wont_fix_review",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.4051441252231598,
+          "1": 0.4852173924446106,
+          "2": 0.05252956598997116,
+          "3": 0.05710890144109726
+        },
+        "remediation_effort": {
+          "0": 0.18011189997196198,
+          "1": 0.38224169611930847,
+          "2": 0.2988538444042206,
+          "3": 0.13879264891147614
+        },
+        "fix_urgency": {
+          "block_release": 0.03467114269733429,
+          "this_sprint": 0.2117103636264801,
+          "backlog": 0.3353412449359894,
+          "wont_fix_review": 0.4182772636413574
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 63
+    },
+    {
+      "title": "Workflow does not restrict `GITHUB_TOKEN` permissions",
+      "category": "security",
+      "severity": "medium",
+      "file_path": ".github/workflows/main.yml",
+      "start_line": 1,
+      "end_line": 5,
+      "verbatim_excerpt": "name: CI\non:\n  - push\n  - pull_request\njobs:",
+      "related_files": [
+        "package.json"
+      ],
+      "description": "There is no top-level or job-level `permissions` block, so the token gets the repository's default permissions for a job that only reads code and runs tests.",
+      "attack_or_failure_scenario": "Install scripts from `npm install`, or a compromised action, run with a write-capable token and can push commits or modify releases, issues and pull requests.",
+      "fix_guidance": "Add `permissions: contents: read` at the top level and set the repository default to read-only.",
+      "cwe_or_tag": "CWE-272",
+      "id": "RX-04",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "--- a/.github/workflows/main.yml\n+++ b/.github/workflows/main.yml\n@@ -1,5 +1,7 @@\n name: CI\n on:\n   - push\n   - pull_request\n+permissions:\n+  contents: read\n jobs:\n",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        ".github/workflows/main.yml": {
+          "start": 1,
+          "code": "name: CI\non:\n  - push\n  - pull_request\njobs:\n  test:\n    name: Node.js ${{ matrix.node-version }}\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        node-version:\n          - 26\n          - 24\n          - 22\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with:\n          node-version: ${{ matrix.node-version }}\n      - run: npm install\n      - run: npm test"
+        },
+        "package.json": {
+          "start": 1,
+          "code": "{\n\t\"name\": \"p-queue\",\n\t\"version\": \"10.0.0\",\n\t\"description\": \"Promise queue with concurrency control\",\n\t\"license\": \"MIT\",\n\t\"repository\": \"sindresorhus/p-queue\",\n\t\"funding\": \"https://github.com/sponsors/sindresorhus\",\n\t\"type\": \"module\",\n\t\"exports\": {\n\t\t\".\": {\n\t\t\t\"types\": \"./dist/index.d.ts\",\n\t\t\t\"default\": \"./dist/index.js\"\n\t\t}\n\t},\n\t\"sideEffects\": false,\n\t\"engines\": {\n\t\t\"node\": \">=22\"\n\t},\n\t\"scripts\": {\n\t\t\"build\": \"del-cli dist && tsc\",\n\t\t\"test\": \"xo && node --import=tsx/esm --test --test-timeout=60000 test/*.ts && del-cli dist && tsc && nz\",\n\t\t\"bench\": \"node --import=tsx/esm --experimental-bench --bench bench.ts\",\n\t\t\"prepublishOnly\": \"npm run build\"\n\t},\n\t\"files\": [\n\t\t\"dist\"\n\t],\n\t\"keywords\": [\n\t\t\"promise\",\n\t\t\"queue\",\n\t\t\"enqueue\",\n\t\t\"limit\",\n\t\t\"limited\",\n\t\t\"concurrency\",\n\t\t\"throttle\",\n\t\t\"throat\",\n\t\t\"rate\",\n\t\t\"batch\",\n\t\t\"ratelimit\",\n\t\t\"priority\",\n\t\t\"priorityqueue\",\n\t\t\"fifo\",\n\t\t\"job\",\n\t\t\"task\",\n\t\t\"async\",\n\t\t\"await\",\n\t\t\"promises\",\n\t\t\"bluebird\"\n\t],\n\t\"devDependencies\": {\n\t\t\"@sindresorhus/tsconfig\": \"^8.1.0\",\n\t\t\"@types/node\": \"^26.6.5\",\n\t\t\"del-cli\": \"^8.0.1\",\n\t\t\"delay\": \"^7.0.0\",\n\t\t\"nz\": \"^0.1.0\",\n\t\t\"p-defer\": \"^4.0.1\",\n\t\t\"random-int\": \"^3.1.0\",\n\t\t\"time-span\": \"^5.1.0\",\n\t\t\"tsx\": \"^4.23.15\",\n\t\t\"typescript\": \"^6.0.3\",\n\t\t\"xo\": \"^5.0.1\""
+        }
+      },
+      "is_real_bug": 0.9749657511711121,
+      "false_positive_risk": 0.28371113538742065,
+      "impact_score": 1.0304822623729706,
+      "impact_confidence": 0,
+      "exploitability_impact": 0.34349408745765686,
+      "remediation_effort": 0.1512236800044775,
+      "fix_urgency": "this_sprint",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.4068722724914551,
+          "1": 0.3051377534866333,
+          "2": 0.13862505555152893,
+          "3": 0.14936479926109314
+        },
+        "remediation_effort": {
+          "0": 0.8816544413566589,
+          "1": 0.09678985178470612,
+          "2": 0.010233096778392792,
+          "3": 0.011322544887661934
+        },
+        "fix_urgency": {
+          "block_release": 0.06853748857975006,
+          "this_sprint": 0.4257647693157196,
+          "backlog": 0.3223848342895508,
+          "wont_fix_review": 0.18331292271614075
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 61
+    },
+    {
+      "title": "`engines` allows Node 22.0-22.2, where async context propagation silently stops working",
+      "category": "security",
+      "severity": "medium",
+      "file_path": "package.json",
+      "start_line": 16,
+      "end_line": 18,
+      "verbatim_excerpt": "\t\"engines\": {\n\t\t\"node\": \">=22\"\n\t},",
+      "related_files": [
+        "source/index.ts",
+        "readme.md",
+        ".github/workflows/main.yml"
+      ],
+      "description": "`bindAsyncContext` loads `node:async_hooks` through `process.getBuiltinModule`, which only exists from Node 22.3, but `engines` accepts Node 22.0 and up and the readme says the async context works in Node 22.3 and later.",
+      "attack_or_failure_scenario": "On Node 22.1 a task runs in whatever async context started it, so an `AsyncLocalStorage` request context from one request can leak into another request's task, with no error. Many waiters also raise `MaxListenersExceededWarning` because the `setMaxListeners(Infinity)` guard silently no-ops.",
+      "fix_guidance": "Raise the minimum to `>=22.3.0`, add the minimum version to the CI matrix, and keep the readme note.",
+      "cwe_or_tag": "CWE-1188",
+      "id": "RX-01",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "--- a/package.json\n+++ b/package.json\n@@ -13,7 +13,7 @@\n \t\t}\n \t},\n \t\"sideEffects\": false,\n \t\"engines\": {\n-\t\t\"node\": \">=22\"\n+\t\t\"node\": \">=22.3.0\"\n \t},\n \t\"scripts\": {\n",
+      "cross_file_hop_count": 3,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "package.json": {
+          "start": 1,
+          "code": "{\n\t\"name\": \"p-queue\",\n\t\"version\": \"10.0.0\",\n\t\"description\": \"Promise queue with concurrency control\",\n\t\"license\": \"MIT\",\n\t\"repository\": \"sindresorhus/p-queue\",\n\t\"funding\": \"https://github.com/sponsors/sindresorhus\",\n\t\"type\": \"module\",\n\t\"exports\": {\n\t\t\".\": {\n\t\t\t\"types\": \"./dist/index.d.ts\",\n\t\t\t\"default\": \"./dist/index.js\"\n\t\t}\n\t},\n\t\"sideEffects\": false,\n\t\"engines\": {\n\t\t\"node\": \">=22\"\n\t},\n\t\"scripts\": {\n\t\t\"build\": \"del-cli dist && tsc\",\n\t\t\"test\": \"xo && node --import=tsx/esm --test --test-timeout=60000 test/*.ts && del-cli dist && tsc && nz\",\n\t\t\"bench\": \"node --import=tsx/esm --experimental-bench --bench bench.ts\",\n\t\t\"prepublishOnly\": \"npm run build\"\n\t},\n\t\"files\": [\n\t\t\"dist\"\n\t],\n\t\"keywords\": [\n\t\t\"promise\",\n\t\t\"queue\",\n\t\t\"enqueue\",\n\t\t\"limit\",\n\t\t\"limited\",\n\t\t\"concurrency\",\n\t\t\"throttle\",\n\t\t\"throat\",\n\t\t\"rate\",\n\t\t\"batch\",\n\t\t\"ratelimit\",\n\t\t\"priority\",\n\t\t\"priorityqueue\",\n\t\t\"fifo\",\n\t\t\"job\",\n\t\t\"task\",\n\t\t\"async\",\n\t\t\"await\",\n\t\t\"promises\",\n\t\t\"bluebird\"\n\t],\n\t\"devDependencies\": {\n\t\t\"@sindresorhus/tsconfig\": \"^8.1.0\",\n\t\t\"@types/node\": \"^26.6.5\",\n\t\t\"del-cli\": \"^8.0.1\",\n\t\t\"delay\": \"^7.0.0\",\n\t\t\"nz\": \"^0.1.0\",\n\t\t\"p-defer\": \"^4.0.1\",\n\t\t\"random-int\": \"^3.1.0\",\n\t\t\"time-span\": \"^5.1.0\",\n\t\t\"tsx\": \"^4.23.15\",\n\t\t\"typescript\": \"^6.0.3\",\n\t\t\"xo\": \"^5.0.1\"\n\t},\n\t\"xo\": [\n\t\t{\n\t\t\t\"ignores\": [\n\t\t\t\t\"test/fixtures\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"rules\": {\n\t\t\t\t\"@typescript-eslint/member-ordering\": \"off\",\n\t\t\t\t\"@typescript-eslint/no-floating-promises\": \"off\",\n\t\t\t\t\"@typescript-eslint/no-unsafe-call\": \"off\",\n\t\t\t\t\"@typescript-eslint/no-unsafe-assignment\": \"off\",\n\t\t\t\t\"@typescript-eslint/no-unsafe-return\": \"off\",\n\t\t\t\t\"@typescript-eslint/no-unsafe-argument\": \"off\",\n\t\t\t\t\"@typescript-eslint/prefer-promise-reject-errors\": \"off\",\n\t\t\t\t\"node-test/no-import-test-files\": \"off\""
+        },
+        "source/index.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport PriorityQueue from './priority-queue.js';\nimport {type QueueAddOptions, type Options, type TaskOptions} from './options.js';\n\n// `.add()` resolves with `Awaited<TaskResultType>`, because a task that returns `T | Promise<T>` can infer `TaskResultType` as that union.\ntype Task<TaskResultType> = (options: TaskOptions) => TaskResultType | PromiseLike<TaskResultType>;\n\n// The result of each task, so that `.addAll()` with tasks of different result types resolves with a tuple.\ntype TaskResults<Tasks extends ReadonlyArray<Task<unknown>>> = {-readonly [Index in keyof Tasks]: Awaited<ReturnType<Tasks[Index]>>};\n\ntype EventMap = {\n\tactive: Event;\n\tidle: Event;\n\tempty: Event;\n\tadd: Event;\n\tnext: Event;\n\tcompleted: CustomEvent<unknown>;\n\terror: CustomEvent<unknown>;\n\tpendingZero: Event;\n\trateLimit: Event;\n\trateLimitCleared: Event;\n};\n\ntype EventName = keyof EventMap;\n\n// A function or an object with a `handleEvent()` method, like for any `EventTarget`.\ntype QueueEventListener<Name extends EventName> = ((event: EventMap[Name]) => void) | {handleEvent(event: EventMap[Name]): void};\n\n// Timers fire after 1 ms for a longer delay, so a longer timeout would fail the task at once, and a longer interval would not limit anything.\nconst maximumTimerDelay = 2_147_483_647;\n\n// Not imported, so that it still works in browsers, which have no async context to keep.\nconst asyncHooks = globalThis.process?.getBuiltinModule?.('node:async_hooks'); // eslint-disable-line n/prefer-global/process\n\n// Binds a function to the async context of the caller. A task can start later from another task, a timer, or `.start()`, and it must still see the `AsyncLocalStorage` values of its `.add()` call, not those of the code that started it. Not `AsyncResource.bind()`, which is about 15 times slower.\nconst bindAsyncContext = <ReturnType>(function_: () => ReturnType): (() => ReturnType) => {\n\tif (asyncHooks === undefined) {\n\t\treturn function_;\n\t}\n\n\tconst asyncResource = new asyncHooks.AsyncResource('PQueueTask');\n\treturn () => asyncResource.runInAsyncScope(function_);\n};\n\nconst validateTimeout = (timeout: number | undefined): void => {\n\tif (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0 && timeout <= maximumTimerDelay)) {\n\t\tthrow new TypeError(`Expected \\`timeout\\` to be a positive finite number up to ${maximumTimerDelay}, got \\`${timeout}\\` (${typeof timeout})`);\n\t}\n};\n\n// A fraction would let one more task through, because the checks are `count < limit`.\n// Not `Number.isSafeInteger()`, because a larger integer, like `Number.MAX_VALUE`, is a valid limit.\nconst validateLimit = (name: string, value: unknown): void => {\n\tif (!(typeof value === 'number' && value >= 1 && (value === Infinity || Number.isInteger(value)))) { // eslint-disable-line unicorn/prefer-number-is-safe-integer\n\t\tthrow new TypeError(`Expected \\`${name}\\` to be an integer from 1 and up or \\`Infinity\\`, got \\`${String(value)}\\` (${typeof value})`);\n\t}\n};\n\nconst validateRateLimit = (interval: number, intervalCap: number, isStrict: boolean): void => {\n\tvalidateLimit('intervalCap', intervalCap);\n"
+        },
+        "readme.md": {
+          "start": 1,
+          "code": "# p-queue\n\n> Promise queue with concurrency control\n\nUseful for rate-limiting async (or sync) operations, for example calls to a REST API, or CPU-intensive or memory-intensive tasks.\n\nFor servers, you probably want a Redis-backed [job queue](https://github.com/sindresorhus/awesome-nodejs#job-queues) instead.\n\nThe project is feature complete. We are happy to review pull requests, but we do not plan more development. We do not answer support questions by email.\n\n---\n\n<br>\n<div align=\"center\">\n\t<p>\n\t\t<p>\n\t\t\t<sup>\n\t\t\t\t<a href=\"https://github.com/sponsors/sindresorhus\">Sindre's open source work is supported by the community</a><br>Special thanks to:\n\t\t\t</sup>\n\t\t</p>\n\t\t<br>\n\t\t<br>\n\t\t<a href=\"https://fetchfox.ai?ref=sindre\">\n\t\t\t<div>\n\t\t\t\t<img src=\"https://sindresorhus.com/assets/thanks/fetchfox-logo.svg\" height=\"200\"/>\n\t\t\t</div>\n\t\t\t<b>Scrape anything with FetchFox</b>\n\t\t\t<div>\n\t\t\t\t<sup>FetchFox is an AI powered scraping tool that lets you scrape data from any website</sup>\n\t\t\t</div>\n\t\t</a>\n\t</p>\n\t<br>\n\t<br>\n</div>\n\n---\n\n## Highlights\n\n- Concurrency limit\n- [Priorities](#priority)\n- [Rate limiting](#interval)\n- [Timeouts](#handling-timeouts)\n- [Cancellation with `AbortSignal`](#signal)\n- [Events](#events)\n- Zero dependencies\n\n## Install\n\n```sh\nnpm install p-queue\n```\n\n**Warning:** This package is native [ESM](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules) and has no CommonJS export. If your project uses CommonJS, [convert it to ESM](https://gist.github.com/sindresorhus/a39789f98801d908bbc7ff3ecc99d99c). Please do not open issues about CommonJS or ESM.\n\n## Usage\n\nThis runs one task at a time. Set `concurrency` to 4 to run four at the same time.\n\n```js"
+        },
+        ".github/workflows/main.yml": {
+          "start": 1,
+          "code": "name: CI\non:\n  - push\n  - pull_request\njobs:\n  test:\n    name: Node.js ${{ matrix.node-version }}\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        node-version:\n          - 26\n          - 24\n          - 22\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with:\n          node-version: ${{ matrix.node-version }}\n      - run: npm install\n      - run: npm test"
+        }
+      },
+      "is_real_bug": 0.8850464224815369,
+      "false_positive_risk": 0.4431174695491791,
+      "impact_score": 0.7158009931445122,
+      "impact_confidence": 0.2841990068554878,
+      "exploitability_impact": 0.23860033104817072,
+      "remediation_effort": 0.2909173760563135,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.4705083668231964,
+          "1": 0.41120582818984985,
+          "2": 0.05026222765445709,
+          "3": 0.06802356988191605
+        },
+        "remediation_effort": {
+          "0": 0.7664147019386292,
+          "1": 0.1944694072008133,
+          "2": 0.020899714902043343,
+          "3": 0.018216179683804512
+        },
+        "fix_urgency": {
+          "block_release": 0.11361312121152878,
+          "this_sprint": 0.1717553287744522,
+          "backlog": 0.4063008427619934,
+          "wont_fix_review": 0.3083307445049286
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 53
+    },
+    {
+      "title": "GitHub Actions are referenced by mutable major tags",
+      "category": "security",
+      "severity": "low",
+      "file_path": ".github/workflows/main.yml",
+      "start_line": 17,
+      "end_line": 18,
+      "verbatim_excerpt": "      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7",
+      "related_files": [],
+      "description": "`actions/checkout` and `actions/setup-node` are pinned to floating `@v7` tags instead of commit SHAs.",
+      "attack_or_failure_scenario": "If a tag is moved upstream, the next run executes different code with the workflow token, with no change in this repository.",
+      "fix_guidance": "Pin each action to a full SHA with the version in a comment, and let Dependabot update the pins.",
+      "cwe_or_tag": "CWE-1357",
+      "id": "RX-05",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 0,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        ".github/workflows/main.yml": {
+          "start": 1,
+          "code": "name: CI\non:\n  - push\n  - pull_request\njobs:\n  test:\n    name: Node.js ${{ matrix.node-version }}\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        node-version:\n          - 26\n          - 24\n          - 22\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with:\n          node-version: ${{ matrix.node-version }}\n      - run: npm install\n      - run: npm test"
+        }
+      },
+      "is_real_bug": 0.9228785634040833,
+      "false_positive_risk": 0.4053765535354614,
+      "impact_score": 0.6489248089492321,
+      "impact_confidence": 0.3510751910507679,
+      "exploitability_impact": 0.21630826964974403,
+      "remediation_effort": 0.32426678761839867,
+      "fix_urgency": "wont_fix_review",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.7335779666900635,
+          "1": 0.06369589269161224,
+          "2": 0.022949455305933952,
+          "3": 0.17977666854858398
+        },
+        "remediation_effort": {
+          "0": 0.839393675327301,
+          "1": 0.07475557178258896,
+          "2": 0.008041439577937126,
+          "3": 0.07780944555997849
+        },
+        "fix_urgency": {
+          "block_release": 0.005399944726377726,
+          "this_sprint": 0.019551821053028107,
+          "backlog": 0.43111732602119446,
+          "wont_fix_review": 0.5439308881759644
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 53
+    },
+    {
+      "title": "PQueue depends on an undeclared `remove(run)` overload of PriorityQueue",
+      "category": "contract_drift",
+      "severity": "low",
+      "file_path": "source/index.ts",
+      "start_line": 746,
+      "end_line": 750,
+      "verbatim_excerpt": "\t\t\t\t\tif (this.#queue instanceof PriorityQueue) {\n\t\t\t\t\t\tthis.#queue.remove(run);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tthis.#queue.remove(id);\n\t\t\t\t\t}",
+      "related_files": [
+        "source/queue.ts",
+        "source/priority-queue.ts",
+        "readme.md"
+      ],
+      "description": "`Queue` declares only `remove(id: string)` and the readme documents `remove(id)`, but PQueue calls `remove(run)` whenever the instance is a `PriorityQueue`, including subclasses, relying on an overload that exists only on PriorityQueue. A subclass that implements the documented `remove(id)` gets a function instead of an id and silently removes nothing.",
+      "attack_or_failure_scenario": "A consumer subclasses PriorityQueue and overrides only `remove(id: string)`. Aborting a waiting task calls `remove(run)`, nothing is removed, and the task keeps an interval slot and memory until dequeued while the abort path still emits `next`.",
+      "fix_guidance": "Make removal part of the contract: declare a stable task key in `Queue` and use it everywhere, or always call `remove(id)` and resolve it inside PriorityQueue.",
+      "cwe_or_tag": "CWE-1064",
+      "id": "RX-07",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 3,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "source/index.ts": {
+          "start": 686,
+          "code": "\n\t\t\t\t\tlet operation;\n\n\t\t\t\t\tif (signal) {\n\t\t\t\t\t\tconst abortSignal = signal;\n\n\t\t\t\t\t\t// Listen before the task starts, so that an abort while the task starts is not missed, and so that the abort comes before the abort listeners of the task. The abort is first in the race, so it also wins when both are already settled.\n\t\t\t\t\t\tconst abortPromise = new Promise<never>((_resolve, rejectWithReason) => {\n\t\t\t\t\t\t\tstopListeningForAbort = this.#onAbort(abortSignal, () => {\n\t\t\t\t\t\t\t\trejectWithReason(abortSignal.reason);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t});\n\n\t\t\t\t\t\t// The `async` function turns a synchronous throw of the task into a rejection, so that `abortPromise` always has a handler.\n\t\t\t\t\t\toperation = Promise.race([abortPromise, (async () => function_({signal}))()]);\n\t\t\t\t\t} else {\n\t\t\t\t\t\t// A synchronous throw becomes a rejection, so that `error` comes after `active` and after `.add()` returns, like for a task that rejects.\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\toperation = function_({signal});\n\t\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\t\toperation = Promise.reject(error);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\n\t\t\t\t\tconst result = await operation;\n\t\t\t\t\tresolve(result);\n\t\t\t\t\tthis.#emit('completed', result);\n\t\t\t\t} catch (error: unknown) {\n\t\t\t\t\t// Only the task can throw here, because `dispatchEvent()` reports listener errors instead of throwing them.\n\t\t\t\t\t// eslint-disable-next-line unicorn/no-multiple-promise-resolver-calls\n\t\t\t\t\treject(error);\n\t\t\t\t\tthis.#emit('error', error);\n\t\t\t\t} finally {\n\t\t\t\t\tclearTimeout(timeoutId);\n\n\t\t\t\t\t// Clean up abort event listeners\n\t\t\t\t\tstopListeningForAbort?.();\n\t\t\t\t\tstopForwardingAbort?.();\n\n\t\t\t\t\t// Remove from running tasks\n\t\t\t\t\tthis.#runningTasks.delete(runningTask);\n\n\t\t\t\t\t// Use queueMicrotask to prevent deep recursion while maintaining timing\n\t\t\t\t\tqueueMicrotask(() => {\n\t\t\t\t\t\tthis.#next();\n\t\t\t\t\t});\n\t\t\t\t}\n\t\t\t});\n\n\t\t\tconst hasWaitingTasks = this.#queue.size > 0;\n\t\t\tthis.#queue.enqueue(run, options);\n\t\t\twaitingTask.reject = reject;\n\t\t\tthis.#waitingTasks.add(waitingTask);\n\n\t\t\t// Handle abort while task is waiting in the queue\n\t\t\tif (options.signal) {\n\t\t\t\tconst {signal} = options;\n\t\t\t\twaitingTask.stopListeningForAbort = this.#onAbort(signal, () => {\n\t\t\t\t\tthis.#waitingTasks.delete(waitingTask);\n\n\t\t\t\t\tif (this.#queue instanceof PriorityQueue) {\n\t\t\t\t\t\tthis.#queue.remove(run);\n\t\t\t\t\t} else {\n\t\t\t\t\t\tthis.#queue.remove(id);\n\t\t\t\t\t}\n\n\t\t\t\t\treject(signal.reason);\n\t\t\t\t\t// Not only one task: at the end of a window, the first start clears the resume timeout, which would start the others.\n\t\t\t\t\tthis.#processQueue();\n\t\t\t\t\tthis.#emit('next');\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tthis.#emit('add');\n\n\t\t\t// Not only one task: at the end of a window, the first start clears the resume timeout, which would start the others. Only one task without other waiting tasks, so that an `.add()` whose task starts at once does not emit `empty`.\n\t\t\tif (hasWaitingTasks) {\n\t\t\t\tthis.#processQueue();\n\t\t\t} else {\n\t\t\t\tthis.#tryToStartAnother();\n\t\t\t}\n\t\t});\n\t}\n\n\t/**\n\tGet or set the default timeout. A change applies to tasks added after it.\n\n\t@example\n\t```\n\tconst queue = new PQueue({timeout: 5000});\n\n\tqueue.timeout = 10000;\n\t```\n\t*/\n\tget timeout(): number | undefined {\n\t\treturn this.#timeout;\n\t}\n\n\t// Validated here, not only in `.add()`, so that an invalid value throws where it is set, instead of making every later `.add()` reject.\n\tset timeout(timeout: number | undefined) {\n\t\tvalidateTimeout(timeout);\n\t\tthis.#timeout = timeout;\n\t}\n\n\tget concurrency(): number {\n\t\treturn this.#concurrency;\n\t}\n\n\tset concurrency(newConcurrency: number) {\n\t\tvalidateLimit('concurrency', newConcurrency);\n\n\t\tthis.#concurrency = newConcurrency;\n\n\t\tthis.#processWaitingTasks();\n\t}\n\n\t/**\n\tChanges the priority of a waiting task, found by its `id`. Throws a `ReferenceError` if no waiting task has that `id`, for example because it already started. Throws a `TypeError` if `priority` is not a finite number. Tasks only wait when the queue has a `concurrency` limit, is paused, or is rate-limited.\n\n\t@example\n\t```\n\t// Raise the priority to run a task earlier\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});"
+        },
+        "source/queue.ts": {
+          "start": 1,
+          "code": "export type RunFunction = () => Promise<unknown>;\n\nexport type Queue<Element, Options> = {\n\tsize: number;\n\tfilter: (options: Readonly<Partial<Options>>) => Element[];\n\tdequeue: () => Element | undefined;\n\tenqueue: (run: Element, options?: Partial<Options>) => void;\n\tsetPriority: (id: string, priority: number) => void;\n\tremove: (id: string) => void;\n};"
+        },
+        "source/priority-queue.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport lowerBound from './lower-bound.js';\nimport {type QueueAddOptions} from './options.js';\n\nconst compactionThreshold = 100;\n\nexport type PriorityQueueOptions = {\n\tpriority?: number | undefined;\n} & QueueAddOptions;\n\nexport default class PriorityQueue implements Queue<RunFunction, PriorityQueueOptions> {\n\t// The slots before `#head` are `undefined`.\n\treadonly #queue: Array<PriorityQueueOptions & {run: RunFunction} | undefined> = [];\n\n\t// The queue is stored as a sorted array, but dequeued slots are left before `#head` until compaction. Only items from `#head` onward are live, which keeps repeated dequeues amortized O(1).\n\t#head = 0;\n\n\t#compact(): void {\n\t\t// Compaction restores the invariant that the whole array is the live sorted range.\n\t\tif (this.#head === 0) {\n\t\t\treturn;\n\t\t}\n\n\t\tthis.#queue.splice(0, this.#head);\n\t\tthis.#head = 0;\n\t}\n\n\t// Only the live items, because a dequeued item with the same id or function is no longer part of the queue.\n\t#findIndex(isMatch: (element: PriorityQueueOptions & {run: RunFunction}) => boolean): number {\n\t\tfor (let index = this.#head; index < this.#queue.length; index++) {\n\t\t\tif (isMatch(this.#queue[index]!)) {\n\t\t\t\treturn index;\n\t\t\t}\n\t\t}\n\n\t\treturn -1;\n\t}\n\n\t// Not `dequeue()`, which a subclass can override, because `remove()` also uses it.\n\t#removeFirst(): RunFunction {\n\t\tconst item = this.#queue[this.#head]!;\n\t\t// Drop the reference, so that the function of the task and what it holds can be garbage collected before compaction.\n\t\tthis.#queue[this.#head] = undefined;\n\t\tthis.#head++;\n\n\t\tif (this.#head === this.#queue.length) {\n\t\t\t// Fully drained queues are reset immediately so the next enqueue starts from a clean array.\n\t\t\tthis.#queue.length = 0;\n\t\t\tthis.#head = 0;\n\t\t} else if (this.#head > compactionThreshold && this.#head > this.#queue.length / 2) {\n\t\t\t// Keep repeated dequeues cheap, but stop the consumed prefix from growing without bound.\n\t\t\tthis.#compact();\n\t\t}\n\n\t\treturn item.run;\n\t}\n\n\tenqueue(run: RunFunction, options?: Partial<PriorityQueueOptions>): void {\n\t\tconst {\n\t\t\tpriority = 0,\n\t\t\tid,"
+        },
+        "readme.md": {
+          "start": 1,
+          "code": "# p-queue\n\n> Promise queue with concurrency control\n\nUseful for rate-limiting async (or sync) operations, for example calls to a REST API, or CPU-intensive or memory-intensive tasks.\n\nFor servers, you probably want a Redis-backed [job queue](https://github.com/sindresorhus/awesome-nodejs#job-queues) instead.\n\nThe project is feature complete. We are happy to review pull requests, but we do not plan more development. We do not answer support questions by email.\n\n---\n\n<br>\n<div align=\"center\">\n\t<p>\n\t\t<p>\n\t\t\t<sup>\n\t\t\t\t<a href=\"https://github.com/sponsors/sindresorhus\">Sindre's open source work is supported by the community</a><br>Special thanks to:\n\t\t\t</sup>\n\t\t</p>\n\t\t<br>\n\t\t<br>\n\t\t<a href=\"https://fetchfox.ai?ref=sindre\">\n\t\t\t<div>\n\t\t\t\t<img src=\"https://sindresorhus.com/assets/thanks/fetchfox-logo.svg\" height=\"200\"/>\n\t\t\t</div>\n\t\t\t<b>Scrape anything with FetchFox</b>\n\t\t\t<div>\n\t\t\t\t<sup>FetchFox is an AI powered scraping tool that lets you scrape data from any website</sup>\n\t\t\t</div>\n\t\t</a>\n\t</p>\n\t<br>\n\t<br>\n</div>\n\n---\n\n## Highlights\n\n- Concurrency limit\n- [Priorities](#priority)\n- [Rate limiting](#interval)\n- [Timeouts](#handling-timeouts)\n- [Cancellation with `AbortSignal`](#signal)\n- [Events](#events)\n- Zero dependencies\n\n## Install\n\n```sh\nnpm install p-queue\n```\n\n**Warning:** This package is native [ESM](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules) and has no CommonJS export. If your project uses CommonJS, [convert it to ESM](https://gist.github.com/sindresorhus/a39789f98801d908bbc7ff3ecc99d99c). Please do not open issues about CommonJS or ESM.\n\n## Usage\n\nThis runs one task at a time. Set `concurrency` to 4 to run four at the same time.\n\n```js"
+        }
+      },
+      "is_real_bug": 0.8306047320365906,
+      "false_positive_risk": 0.3603261411190033,
+      "impact_score": 0.243615398183465,
+      "impact_confidence": 0.756384601816535,
+      "exploitability_impact": 0.08120513272782166,
+      "remediation_effort": 1.0277082324028015,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8863279819488525,
+          "1": 0.04498724266886711,
+          "2": 0.00742573756724596,
+          "3": 0.061258893460035324
+        },
+        "remediation_effort": {
+          "0": 0.28968533873558044,
+          "1": 0.4965173602104187,
+          "2": 0.11020105332136154,
+          "3": 0.10359625518321991
+        },
+        "fix_urgency": {
+          "block_release": 0.005126041825860739,
+          "this_sprint": 0.019428791478276253,
+          "backlog": 0.5780003666877747,
+          "wont_fix_review": 0.39744481444358826
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 43
+    },
+    {
+      "title": "setPriority validation differs between PQueue and PriorityQueue/`.add()`",
+      "category": "contract_drift",
+      "severity": "low",
+      "file_path": "source/index.ts",
+      "start_line": 837,
+      "end_line": 838,
+      "verbatim_excerpt": "\tsetPriority(id: string, priority: number) {\n\t\tif (typeof priority !== 'number' || !Number.isFinite(priority)) {",
+      "related_files": [
+        "source/priority-queue.ts",
+        "readme.md",
+        "test/validation.ts"
+      ],
+      "description": "`.add()` accepts ±Infinity priorities (the queue handles them with FIFO order), and the exported `PriorityQueue.setPriority` accepts any number, but `PQueue.setPriority` rejects anything non-finite.",
+      "attack_or_failure_scenario": "A task added with `{priority: Infinity}` cannot later be raised with `queue.setPriority(id, Infinity)`; the call throws TypeError even though the add accepted the same value.",
+      "fix_guidance": "Align the three validation points, and update the readme and tests for whichever rule you choose.",
+      "cwe_or_tag": "CWE-1053",
+      "id": "RX-08",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "source/index.ts": {
+          "start": 777,
+          "code": "\tqueue.timeout = 10000;\n\t```\n\t*/\n\tget timeout(): number | undefined {\n\t\treturn this.#timeout;\n\t}\n\n\t// Validated here, not only in `.add()`, so that an invalid value throws where it is set, instead of making every later `.add()` reject.\n\tset timeout(timeout: number | undefined) {\n\t\tvalidateTimeout(timeout);\n\t\tthis.#timeout = timeout;\n\t}\n\n\tget concurrency(): number {\n\t\treturn this.#concurrency;\n\t}\n\n\tset concurrency(newConcurrency: number) {\n\t\tvalidateLimit('concurrency', newConcurrency);\n\n\t\tthis.#concurrency = newConcurrency;\n\n\t\tthis.#processWaitingTasks();\n\t}\n\n\t/**\n\tChanges the priority of a waiting task, found by its `id`. Throws a `ReferenceError` if no waiting task has that `id`, for example because it already started. Throws a `TypeError` if `priority` is not a finite number. Tasks only wait when the queue has a `concurrency` limit, is paused, or is rate-limited.\n\n\t@example\n\t```\n\t// Raise the priority to run a task earlier\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦀', {priority: 0, id: '🦀'});\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦄', {priority: 1});\n\n\tqueue.setPriority('🦀', 2);\n\t// '🦀' runs second\n\t```\n\n\t@example\n\t```\n\t// Lower the priority to run a task later\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦀', {priority: 1, id: '🦀'});\n\tqueue.add(async () => '🦄');\n\tqueue.add(async () => '🦄', {priority: 0});\n\n\tqueue.setPriority('🦀', -1);\n\t// '🦀' runs last\n\t```\n\t*/\n\tsetPriority(id: string, priority: number) {\n\t\tif (typeof priority !== 'number' || !Number.isFinite(priority)) {\n\t\t\tthrow new TypeError(`Expected \\`priority\\` to be a finite number, got \\`${priority}\\` (${typeof priority})`);\n\t\t}\n\n\t\t// Checked here, not only in `PriorityQueue`, so that it also throws with a custom queue class.\n\t\tfor (const waitingTask of this.#waitingTasks) {\n\t\t\tif (waitingTask.id === id) {\n\t\t\t\tthis.#queue.setPriority(id, priority);\n\t\t\t\twaitingTask.priority = priority;\n\t\t\t\treturn;\n\t\t\t}\n\t\t}\n\n\t\tthrow new ReferenceError(`No promise function with the id \"${id}\" exists in the queue.`);\n\t}\n\n\t/**\n\tAdds a sync or async task to the queue.\n\n\tReturns a promise that settles with the result of `fn` when the task completes, not when it is added. The function gets `{signal}` as its first argument. The signal is set when the task has a `signal` or a `timeout`, and aborts when either one does. Pass it on, for example to `fetch()`, to stop the work. The function runs in the async context of the `.add()` call (in Node.js 22.3 and later, Deno, and Bun), so it sees the [`AsyncLocalStorage`](https://nodejs.org/api/async_context.html#class-asynclocalstorage) values of the caller, also when it starts later.\n\n\tIf you `await` each `.add()` call before the next, the tasks run one after the other, whatever the `concurrency`.\n\n\tHandle rejections of the returned promise. Otherwise, they are unhandled rejections, which can make the process exit.\n\t*/\n\tadd<TaskResultType>(function_: Task<TaskResultType>, options: Partial<EnqueueOptionsType> = {}): Promise<Awaited<TaskResultType>> { // eslint-disable-line @typescript-eslint/promise-function-async\n\t\t// Not `async`, so that `.clear()` gets the same promise as the caller and can mark it as handled. An `async` wrapper would return a different promise.\n\t\tconst waitingTask: WaitingTask = {};\n\t\tconst promise = this.#add(function_, options, waitingTask);\n\t\twaitingTask.promise = promise;\n\n\t\t// An `add` event listener can call `.clear()` before the promise exists.\n\t\tif (waitingTask.isCleared) {\n\t\t\tpromise.catch(() => undefined);\n\t\t}\n\n\t\treturn promise;\n\t}\n\n\t/**\n\tLike `.add()`, but takes an array of functions.\n\n\t@returns A promise that resolves with all the results, in the order of the functions, when all tasks complete.\n\t*/\n\tasync addAll<const Tasks extends ReadonlyArray<Task<unknown>>>(\n\t\tfunctions: Tasks,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<TaskResults<Tasks>>;\n\t// For an explicit result type, like `.addAll<string>(…)`.\n\tasync addAll<TaskResultsType>(\n\t\tfunctions: ReadonlyArray<Task<TaskResultsType>>,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<Array<Awaited<TaskResultsType>>>;\n\tasync addAll(\n\t\tfunctions: ReadonlyArray<Task<unknown>>,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<unknown[]> {\n\t\treturn Promise.all(functions.map(async function_ => this.add(function_, options)));\n\t}\n\n\t/**"
+        },
+        "source/priority-queue.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport lowerBound from './lower-bound.js';\nimport {type QueueAddOptions} from './options.js';\n\nconst compactionThreshold = 100;\n\nexport type PriorityQueueOptions = {\n\tpriority?: number | undefined;\n} & QueueAddOptions;\n\nexport default class PriorityQueue implements Queue<RunFunction, PriorityQueueOptions> {\n\t// The slots before `#head` are `undefined`.\n\treadonly #queue: Array<PriorityQueueOptions & {run: RunFunction} | undefined> = [];\n\n\t// The queue is stored as a sorted array, but dequeued slots are left before `#head` until compaction. Only items from `#head` onward are live, which keeps repeated dequeues amortized O(1).\n\t#head = 0;\n\n\t#compact(): void {\n\t\t// Compaction restores the invariant that the whole array is the live sorted range.\n\t\tif (this.#head === 0) {\n\t\t\treturn;\n\t\t}\n\n\t\tthis.#queue.splice(0, this.#head);\n\t\tthis.#head = 0;\n\t}\n\n\t// Only the live items, because a dequeued item with the same id or function is no longer part of the queue.\n\t#findIndex(isMatch: (element: PriorityQueueOptions & {run: RunFunction}) => boolean): number {\n\t\tfor (let index = this.#head; index < this.#queue.length; index++) {\n\t\t\tif (isMatch(this.#queue[index]!)) {\n\t\t\t\treturn index;\n\t\t\t}\n\t\t}\n\n\t\treturn -1;\n\t}\n\n\t// Not `dequeue()`, which a subclass can override, because `remove()` also uses it.\n\t#removeFirst(): RunFunction {\n\t\tconst item = this.#queue[this.#head]!;\n\t\t// Drop the reference, so that the function of the task and what it holds can be garbage collected before compaction.\n\t\tthis.#queue[this.#head] = undefined;\n\t\tthis.#head++;\n\n\t\tif (this.#head === this.#queue.length) {\n\t\t\t// Fully drained queues are reset immediately so the next enqueue starts from a clean array.\n\t\t\tthis.#queue.length = 0;\n\t\t\tthis.#head = 0;\n\t\t} else if (this.#head > compactionThreshold && this.#head > this.#queue.length / 2) {\n\t\t\t// Keep repeated dequeues cheap, but stop the consumed prefix from growing without bound.\n\t\t\tthis.#compact();\n\t\t}\n\n\t\treturn item.run;\n\t}\n\n\tenqueue(run: RunFunction, options?: Partial<PriorityQueueOptions>): void {\n\t\tconst {\n\t\t\tpriority = 0,\n\t\t\tid,"
+        },
+        "readme.md": {
+          "start": 1,
+          "code": "# p-queue\n\n> Promise queue with concurrency control\n\nUseful for rate-limiting async (or sync) operations, for example calls to a REST API, or CPU-intensive or memory-intensive tasks.\n\nFor servers, you probably want a Redis-backed [job queue](https://github.com/sindresorhus/awesome-nodejs#job-queues) instead.\n\nThe project is feature complete. We are happy to review pull requests, but we do not plan more development. We do not answer support questions by email.\n\n---\n\n<br>\n<div align=\"center\">\n\t<p>\n\t\t<p>\n\t\t\t<sup>\n\t\t\t\t<a href=\"https://github.com/sponsors/sindresorhus\">Sindre's open source work is supported by the community</a><br>Special thanks to:\n\t\t\t</sup>\n\t\t</p>\n\t\t<br>\n\t\t<br>\n\t\t<a href=\"https://fetchfox.ai?ref=sindre\">\n\t\t\t<div>\n\t\t\t\t<img src=\"https://sindresorhus.com/assets/thanks/fetchfox-logo.svg\" height=\"200\"/>\n\t\t\t</div>\n\t\t\t<b>Scrape anything with FetchFox</b>\n\t\t\t<div>\n\t\t\t\t<sup>FetchFox is an AI powered scraping tool that lets you scrape data from any website</sup>\n\t\t\t</div>\n\t\t</a>\n\t</p>\n\t<br>\n\t<br>\n</div>\n\n---\n\n## Highlights\n\n- Concurrency limit\n- [Priorities](#priority)\n- [Rate limiting](#interval)\n- [Timeouts](#handling-timeouts)\n- [Cancellation with `AbortSignal`](#signal)\n- [Events](#events)\n- Zero dependencies\n\n## Install\n\n```sh\nnpm install p-queue\n```\n\n**Warning:** This package is native [ESM](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules) and has no CommonJS export. If your project uses CommonJS, [convert it to ESM](https://gist.github.com/sindresorhus/a39789f98801d908bbc7ff3ecc99d99c). Please do not open issues about CommonJS or ESM.\n\n## Usage\n\nThis runs one task at a time. Set `concurrency` to 4 to run four at the same time.\n\n```js"
+        },
+        "test/validation.ts": {
+          "start": 1,
+          "code": "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\nimport delay from 'delay';\nimport pDefer from 'p-defer';\nimport PQueue from '../source/index.js';\n\ntest('backlog drains before interval reset - triggers rate-limit-cleared', async () => {\n\tconst queue = new PQueue({\n\t\tinterval: 1000,\n\t\tintervalCap: 1,\n\t});\n\n\tconst events: string[] = [];\n\tqueue.addEventListener('rateLimit', () => {\n\t\tevents.push('rateLimit');\n\t});\n\tqueue.addEventListener('rateLimitCleared', () => {\n\t\tevents.push('rateLimitCleared');\n\t});\n\n\t// Add tasks to trigger rate limit\n\tqueue.add(async () => delay(50));\n\tqueue.add(async () => delay(50));\n\tqueue.add(async () => delay(50));\n\n\tawait delay(10);\n\tassert.strictEqual(queue.isRateLimited, true);\n\tassert.strictEqual(events[0], 'rateLimit');\n\n\t// Wait for all tasks to complete (backlog drains)\n\tawait queue.onIdle();\n\n\t// Should have cleared due to empty queue, not interval reset\n\tassert.strictEqual(queue.isRateLimited, false);\n\tassert.strictEqual(events[1], 'rateLimitCleared');\n\tassert.strictEqual(queue.size, 0, 'Queue should be empty');\n});\n\ntest('timeout validation in constructor', () => {\n\t// Invalid timeout values\n\tassert.throws(\n\t\t() => new PQueue({timeout: -1}),\n\t\t{message: /positive finite number/v},\n\t);\n\n\tassert.throws(\n\t\t() => new PQueue({timeout: Infinity}),\n\t\t{message: /positive finite number/v},\n\t);\n\n\tassert.throws(\n\t\t() => new PQueue({timeout: NaN}),\n\t\t{message: /positive finite number/v},\n\t);\n\n\t// Valid timeout\n\tconst queue = new PQueue({timeout: 1000});\n\tassert.strictEqual(queue.timeout, 1000);\n});\n\ntest('timeout validation in add', async () => {"
+        }
+      },
+      "is_real_bug": 0.7870462536811829,
+      "false_positive_risk": 0.7316668033599854,
+      "impact_score": 0.22146648494526744,
+      "impact_confidence": 0.7785335150547326,
+      "exploitability_impact": 0.07382216164842248,
+      "remediation_effort": 0.8928267993032932,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.9154844880104065,
+          "1": 0.014303913339972496,
+          "2": 0.003472584066912532,
+          "3": 0.06673913449048996
+        },
+        "remediation_effort": {
+          "0": 0.3492071032524109,
+          "1": 0.5208592414855957,
+          "2": 0.0178335253149271,
+          "3": 0.11210016906261444
+        },
+        "fix_urgency": {
+          "block_release": 0.0032954660709947348,
+          "this_sprint": 0.006700651720166206,
+          "backlog": 0.5463113784790039,
+          "wont_fix_review": 0.44369247555732727
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 41
+    },
+    {
+      "title": "Debug test asserts a weaker `runningTasks` shape than the public type",
+      "category": "contract_drift",
+      "severity": "low",
+      "file_path": "test/debug.ts",
+      "start_line": 176,
+      "end_line": 176,
+      "verbatim_excerpt": "\tassert.ok(running.every(task => task.id === undefined || typeof task.id === 'string'));",
+      "related_files": [
+        "source/index.ts",
+        "tsconfig.json"
+      ],
+      "description": "`runningTasks` is typed with a required `id: string`, because every task gets an id from `#idAssigner`, but this assertion allows `undefined`, so it can never fail. Line 125 of the same file also pushes an object without `timeout`/`timeoutRemaining` into the readonly view, and test files are not type-checked.",
+      "attack_or_failure_scenario": "A regression that stops assigning ids or renames the field passes this test unchanged.",
+      "fix_guidance": "Assert `typeof task.id === 'string'` and build pushed objects with the full element type; type-check the test files.",
+      "cwe_or_tag": "CWE-1123",
+      "id": "RX-10",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "--- a/test/debug.ts\n+++ b/test/debug.ts\n@@ -173,7 +173,7 @@\n \tassert.equal(running.length, 2);\n \n-\t// Tasks without explicit IDs should not have id property\n-\tassert.ok(running.every(task => task.id === undefined || typeof task.id === 'string'));\n+\t// Tasks without explicit IDs still get a generated id\n+\tassert.ok(running.every(task => typeof task.id === 'string'));\n \tassert.ok(running.every(task => typeof task.priority === 'number'));\n \tassert.ok(running.every(task => typeof task.startTime === 'number'));\n \n",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "test/debug.ts": {
+          "start": 116,
+          "code": "\tconst running2 = queue.runningTasks;\n\n\t// Should be different array instances\n\tassert.notEqual(running1, running2);\n\n\t// But contain the same data\n\tassert.deepEqual(running1, running2);\n\n\t// Modifying one shouldn't affect the other\n\trunning1.push({id: 'fake', priority: 0, startTime: Date.now()});\n\tassert.notDeepEqual(running1, running2);\n\tassert.equal(queue.runningTasks.length, 1);\n\n\tawait queue.onIdle();\n});\n\ntest('runningTasks timeoutRemaining is undefined when no timeout is set', async () => {\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => delay(100), {id: 'no-timeout'});\n\n\tawait delay(10);\n\n\tconst running = queue.runningTasks;\n\tassert.equal(running.length, 1);\n\tassert.equal(running[0].timeoutRemaining, undefined);\n\n\tawait queue.onIdle();\n});\n\ntest('runningTasks timeoutRemaining decreases over time', async () => {\n\tconst queue = new PQueue({concurrency: 1, timeout: 5000});\n\n\tqueue.add(async () => delay(300), {id: 'task'});\n\n\tawait delay(10);\n\n\tconst remaining1 = queue.runningTasks[0].timeoutRemaining!;\n\n\tawait delay(100);\n\n\tconst remaining2 = queue.runningTasks[0].timeoutRemaining!;\n\n\tassert.ok(remaining2 < remaining1, `Expected ${remaining2} < ${remaining1}`);\n\n\tawait queue.onIdle();\n});\n\ntest('runningTasks handles tasks without IDs', async () => {\n\tconst queue = new PQueue({concurrency: 2});\n\n\tqueue.add(async () => delay(50));\n\tqueue.add(async () => delay(50), {priority: 5});\n\n\tawait delay(10);\n\n\tconst running = queue.runningTasks;\n\tassert.equal(running.length, 2);\n\n\t// Tasks without explicit IDs should not have id property\n\tassert.ok(running.every(task => task.id === undefined || typeof task.id === 'string'));\n\tassert.ok(running.every(task => typeof task.priority === 'number'));\n\tassert.ok(running.every(task => typeof task.startTime === 'number'));\n\n\tawait queue.onIdle();\n});\n\ntest('runningTasks works with interval rate limiting', async () => {\n\tconst queue = new PQueue({\n\t\tconcurrency: 10,\n\t\tinterval: 100,\n\t\tintervalCap: 2,\n\t});\n\n\t// Add 4 tasks\n\tfor (let i = 0; i < 4; i++) {\n\t\tqueue.add(async () => delay(50), {id: `task${i}`});\n\t}\n\n\tawait delay(10);\n\n\t// Only 2 should be running due to intervalCap\n\tconst runningCount1 = queue.runningTasks.length;\n\tassert.ok(runningCount1 <= 2, `Should have at most 2 running tasks due to intervalCap, got ${runningCount1}`);\n\n\t// Wait for first batch to complete and interval to reset\n\tawait delay(100);\n\n\t// Check if more tasks are running\n\tconst runningCount2 = queue.runningTasks.length;\n\tassert.ok(runningCount2 <= 2, `Should have at most 2 running tasks, got ${runningCount2}`);\n\n\tawait queue.onIdle();\n});\n\ntest('isSaturated property detects when queue is at capacity', async () => {\n\tconst queue = new PQueue({concurrency: 2});\n\n\t// Initially not saturated\n\tassert.equal(queue.isSaturated, false);\n\n\t// Add tasks to fill capacity\n\tqueue.add(async () => delay(100));\n\tqueue.add(async () => delay(100));\n\n\tawait delay(10);\n\t// Now at capacity but no tasks waiting\n\tassert.equal(queue.isSaturated, false);\n\n\t// Add more task to exceed capacity\n\tqueue.add(async () => delay(100));\n\n\t// Now saturated - at capacity with tasks waiting\n\tassert.equal(queue.isSaturated, true);\n\n\tawait queue.onIdle();\n\tassert.equal(queue.isSaturated, false);\n});\n\ntest('isSaturated with paused queue', async () => {\n\tconst queue = new PQueue({concurrency: 1, autoStart: false});"
+        },
+        "source/index.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport PriorityQueue from './priority-queue.js';\nimport {type QueueAddOptions, type Options, type TaskOptions} from './options.js';\n\n// `.add()` resolves with `Awaited<TaskResultType>`, because a task that returns `T | Promise<T>` can infer `TaskResultType` as that union.\ntype Task<TaskResultType> = (options: TaskOptions) => TaskResultType | PromiseLike<TaskResultType>;\n\n// The result of each task, so that `.addAll()` with tasks of different result types resolves with a tuple.\ntype TaskResults<Tasks extends ReadonlyArray<Task<unknown>>> = {-readonly [Index in keyof Tasks]: Awaited<ReturnType<Tasks[Index]>>};\n\ntype EventMap = {\n\tactive: Event;\n\tidle: Event;\n\tempty: Event;\n\tadd: Event;\n\tnext: Event;\n\tcompleted: CustomEvent<unknown>;\n\terror: CustomEvent<unknown>;\n\tpendingZero: Event;\n\trateLimit: Event;\n\trateLimitCleared: Event;\n};\n\ntype EventName = keyof EventMap;\n\n// A function or an object with a `handleEvent()` method, like for any `EventTarget`.\ntype QueueEventListener<Name extends EventName> = ((event: EventMap[Name]) => void) | {handleEvent(event: EventMap[Name]): void};\n\n// Timers fire after 1 ms for a longer delay, so a longer timeout would fail the task at once, and a longer interval would not limit anything.\nconst maximumTimerDelay = 2_147_483_647;\n\n// Not imported, so that it still works in browsers, which have no async context to keep.\nconst asyncHooks = globalThis.process?.getBuiltinModule?.('node:async_hooks'); // eslint-disable-line n/prefer-global/process\n\n// Binds a function to the async context of the caller. A task can start later from another task, a timer, or `.start()`, and it must still see the `AsyncLocalStorage` values of its `.add()` call, not those of the code that started it. Not `AsyncResource.bind()`, which is about 15 times slower.\nconst bindAsyncContext = <ReturnType>(function_: () => ReturnType): (() => ReturnType) => {\n\tif (asyncHooks === undefined) {\n\t\treturn function_;\n\t}\n\n\tconst asyncResource = new asyncHooks.AsyncResource('PQueueTask');\n\treturn () => asyncResource.runInAsyncScope(function_);\n};\n\nconst validateTimeout = (timeout: number | undefined): void => {\n\tif (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0 && timeout <= maximumTimerDelay)) {\n\t\tthrow new TypeError(`Expected \\`timeout\\` to be a positive finite number up to ${maximumTimerDelay}, got \\`${timeout}\\` (${typeof timeout})`);\n\t}\n};\n\n// A fraction would let one more task through, because the checks are `count < limit`.\n// Not `Number.isSafeInteger()`, because a larger integer, like `Number.MAX_VALUE`, is a valid limit.\nconst validateLimit = (name: string, value: unknown): void => {\n\tif (!(typeof value === 'number' && value >= 1 && (value === Infinity || Number.isInteger(value)))) { // eslint-disable-line unicorn/prefer-number-is-safe-integer\n\t\tthrow new TypeError(`Expected \\`${name}\\` to be an integer from 1 and up or \\`Infinity\\`, got \\`${String(value)}\\` (${typeof value})`);\n\t}\n};\n\nconst validateRateLimit = (interval: number, intervalCap: number, isStrict: boolean): void => {\n\tvalidateLimit('intervalCap', intervalCap);\n"
+        },
+        "tsconfig.json": {
+          "start": 1,
+          "code": "{\n\t\"extends\": \"@sindresorhus/tsconfig\",\n\t\"compilerOptions\": {\n\t\t\"outDir\": \"dist\",\n\t\t\"rootDir\": \"source\",\n\t\t\"types\": [\n\t\t\t\"node\"\n\t\t]\n\t},\n\t\"include\": [\n\t\t\"source\"\n\t]\n}"
+        }
+      },
+      "is_real_bug": 0.8574264049530029,
+      "false_positive_risk": 0.27746036648750305,
+      "impact_score": 0.07420955644920468,
+      "impact_confidence": 0.9257904435507953,
+      "exploitability_impact": 0.02473651881640156,
+      "remediation_effort": 0.6435743011534214,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.96946120262146,
+          "1": 0.007614817935973406,
+          "2": 0.0021771984174847603,
+          "3": 0.020746780559420586
+        },
+        "remediation_effort": {
+          "0": 0.4390890598297119,
+          "1": 0.5135846138000488,
+          "2": 0.011989593505859375,
+          "3": 0.03533683344721794
+        },
+        "fix_urgency": {
+          "block_release": 0.0018612456042319536,
+          "this_sprint": 0.006916939280927181,
+          "backlog": 0.8949004411697388,
+          "wont_fix_review": 0.09632139652967453
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 41
+    },
+    {
+      "title": "setPriority updates one same-id waiting task in the queue but records the priority on another",
+      "category": "logic",
+      "severity": "low",
+      "file_path": "source/index.ts",
+      "start_line": 843,
+      "end_line": 849,
+      "verbatim_excerpt": "\t\tfor (const waitingTask of this.#waitingTasks) {\n\t\t\tif (waitingTask.id === id) {\n\t\t\t\tthis.#queue.setPriority(id, priority);\n\t\t\t\twaitingTask.priority = priority;\n\t\t\t\treturn;\n\t\t\t}\n\t\t}",
+      "related_files": [
+        "source/priority-queue.ts"
+      ],
+      "description": "The id is resolved twice: in `#waitingTasks` (insertion order) and inside `PriorityQueue` (priority order). With duplicate ids the queue element gets the new priority while `waitingTask.priority`, which `runningTasks` reports, is set on a different task.",
+      "attack_or_failure_scenario": "`queue.add(a, {id: 'x', priority: 0}); queue.add(b, {id: 'x', priority: 5}); queue.setPriority('x', 1);` reorders `b` but records the priority on `a`, so `runningTasks` reports a priority that does not match what runs.",
+      "fix_guidance": "Resolve the waiting task once and pass the same identity to both, or enforce unique ids.",
+      "cwe_or_tag": "none",
+      "id": "RX-06",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "source/index.ts": {
+          "start": 783,
+          "code": "\n\t// Validated here, not only in `.add()`, so that an invalid value throws where it is set, instead of making every later `.add()` reject.\n\tset timeout(timeout: number | undefined) {\n\t\tvalidateTimeout(timeout);\n\t\tthis.#timeout = timeout;\n\t}\n\n\tget concurrency(): number {\n\t\treturn this.#concurrency;\n\t}\n\n\tset concurrency(newConcurrency: number) {\n\t\tvalidateLimit('concurrency', newConcurrency);\n\n\t\tthis.#concurrency = newConcurrency;\n\n\t\tthis.#processWaitingTasks();\n\t}\n\n\t/**\n\tChanges the priority of a waiting task, found by its `id`. Throws a `ReferenceError` if no waiting task has that `id`, for example because it already started. Throws a `TypeError` if `priority` is not a finite number. Tasks only wait when the queue has a `concurrency` limit, is paused, or is rate-limited.\n\n\t@example\n\t```\n\t// Raise the priority to run a task earlier\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦀', {priority: 0, id: '🦀'});\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦄', {priority: 1});\n\n\tqueue.setPriority('🦀', 2);\n\t// '🦀' runs second\n\t```\n\n\t@example\n\t```\n\t// Lower the priority to run a task later\n\timport PQueue from 'p-queue';\n\n\tconst queue = new PQueue({concurrency: 1});\n\n\tqueue.add(async () => '🦄', {priority: 1});\n\tqueue.add(async () => '🦀', {priority: 1, id: '🦀'});\n\tqueue.add(async () => '🦄');\n\tqueue.add(async () => '🦄', {priority: 0});\n\n\tqueue.setPriority('🦀', -1);\n\t// '🦀' runs last\n\t```\n\t*/\n\tsetPriority(id: string, priority: number) {\n\t\tif (typeof priority !== 'number' || !Number.isFinite(priority)) {\n\t\t\tthrow new TypeError(`Expected \\`priority\\` to be a finite number, got \\`${priority}\\` (${typeof priority})`);\n\t\t}\n\n\t\t// Checked here, not only in `PriorityQueue`, so that it also throws with a custom queue class.\n\t\tfor (const waitingTask of this.#waitingTasks) {\n\t\t\tif (waitingTask.id === id) {\n\t\t\t\tthis.#queue.setPriority(id, priority);\n\t\t\t\twaitingTask.priority = priority;\n\t\t\t\treturn;\n\t\t\t}\n\t\t}\n\n\t\tthrow new ReferenceError(`No promise function with the id \"${id}\" exists in the queue.`);\n\t}\n\n\t/**\n\tAdds a sync or async task to the queue.\n\n\tReturns a promise that settles with the result of `fn` when the task completes, not when it is added. The function gets `{signal}` as its first argument. The signal is set when the task has a `signal` or a `timeout`, and aborts when either one does. Pass it on, for example to `fetch()`, to stop the work. The function runs in the async context of the `.add()` call (in Node.js 22.3 and later, Deno, and Bun), so it sees the [`AsyncLocalStorage`](https://nodejs.org/api/async_context.html#class-asynclocalstorage) values of the caller, also when it starts later.\n\n\tIf you `await` each `.add()` call before the next, the tasks run one after the other, whatever the `concurrency`.\n\n\tHandle rejections of the returned promise. Otherwise, they are unhandled rejections, which can make the process exit.\n\t*/\n\tadd<TaskResultType>(function_: Task<TaskResultType>, options: Partial<EnqueueOptionsType> = {}): Promise<Awaited<TaskResultType>> { // eslint-disable-line @typescript-eslint/promise-function-async\n\t\t// Not `async`, so that `.clear()` gets the same promise as the caller and can mark it as handled. An `async` wrapper would return a different promise.\n\t\tconst waitingTask: WaitingTask = {};\n\t\tconst promise = this.#add(function_, options, waitingTask);\n\t\twaitingTask.promise = promise;\n\n\t\t// An `add` event listener can call `.clear()` before the promise exists.\n\t\tif (waitingTask.isCleared) {\n\t\t\tpromise.catch(() => undefined);\n\t\t}\n\n\t\treturn promise;\n\t}\n\n\t/**\n\tLike `.add()`, but takes an array of functions.\n\n\t@returns A promise that resolves with all the results, in the order of the functions, when all tasks complete.\n\t*/\n\tasync addAll<const Tasks extends ReadonlyArray<Task<unknown>>>(\n\t\tfunctions: Tasks,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<TaskResults<Tasks>>;\n\t// For an explicit result type, like `.addAll<string>(…)`.\n\tasync addAll<TaskResultsType>(\n\t\tfunctions: ReadonlyArray<Task<TaskResultsType>>,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<Array<Awaited<TaskResultsType>>>;\n\tasync addAll(\n\t\tfunctions: ReadonlyArray<Task<unknown>>,\n\t\toptions?: Partial<EnqueueOptionsType>,\n\t): Promise<unknown[]> {\n\t\treturn Promise.all(functions.map(async function_ => this.add(function_, options)));\n\t}\n\n\t/**\n\tStarts (or resumes) running queued tasks. Only needed if the queue is paused, with `autoStart: false` or `.pause()`.\n\n\t@returns `this` (the instance).\n\t*/\n\tstart(): this {\n\t\tif (!this.#isPaused) {\n\t\t\treturn this;\n\t\t}\n\n\t\tthis.#isPaused = false;\n"
+        },
+        "source/priority-queue.ts": {
+          "start": 1,
+          "code": "import {type Queue, type RunFunction} from './queue.js';\nimport lowerBound from './lower-bound.js';\nimport {type QueueAddOptions} from './options.js';\n\nconst compactionThreshold = 100;\n\nexport type PriorityQueueOptions = {\n\tpriority?: number | undefined;\n} & QueueAddOptions;\n\nexport default class PriorityQueue implements Queue<RunFunction, PriorityQueueOptions> {\n\t// The slots before `#head` are `undefined`.\n\treadonly #queue: Array<PriorityQueueOptions & {run: RunFunction} | undefined> = [];\n\n\t// The queue is stored as a sorted array, but dequeued slots are left before `#head` until compaction. Only items from `#head` onward are live, which keeps repeated dequeues amortized O(1).\n\t#head = 0;\n\n\t#compact(): void {\n\t\t// Compaction restores the invariant that the whole array is the live sorted range.\n\t\tif (this.#head === 0) {\n\t\t\treturn;\n\t\t}\n\n\t\tthis.#queue.splice(0, this.#head);\n\t\tthis.#head = 0;\n\t}\n\n\t// Only the live items, because a dequeued item with the same id or function is no longer part of the queue.\n\t#findIndex(isMatch: (element: PriorityQueueOptions & {run: RunFunction}) => boolean): number {\n\t\tfor (let index = this.#head; index < this.#queue.length; index++) {\n\t\t\tif (isMatch(this.#queue[index]!)) {\n\t\t\t\treturn index;\n\t\t\t}\n\t\t}\n\n\t\treturn -1;\n\t}\n\n\t// Not `dequeue()`, which a subclass can override, because `remove()` also uses it.\n\t#removeFirst(): RunFunction {\n\t\tconst item = this.#queue[this.#head]!;\n\t\t// Drop the reference, so that the function of the task and what it holds can be garbage collected before compaction.\n\t\tthis.#queue[this.#head] = undefined;\n\t\tthis.#head++;\n\n\t\tif (this.#head === this.#queue.length) {\n\t\t\t// Fully drained queues are reset immediately so the next enqueue starts from a clean array.\n\t\t\tthis.#queue.length = 0;\n\t\t\tthis.#head = 0;\n\t\t} else if (this.#head > compactionThreshold && this.#head > this.#queue.length / 2) {\n\t\t\t// Keep repeated dequeues cheap, but stop the consumed prefix from growing without bound.\n\t\t\tthis.#compact();\n\t\t}\n\n\t\treturn item.run;\n\t}\n\n\tenqueue(run: RunFunction, options?: Partial<PriorityQueueOptions>): void {\n\t\tconst {\n\t\t\tpriority = 0,\n\t\t\tid,"
+        }
+      },
+      "is_real_bug": 0.7280487418174744,
+      "false_positive_risk": 0.29639703035354614,
+      "impact_score": 0.19946235977113247,
+      "impact_confidence": 0.8005376402288675,
+      "exploitability_impact": 0.06648745325704415,
+      "remediation_effort": 1.0276702120900154,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.9158328771591187,
+          "1": 0.023758577182888985,
+          "2": 0.0055215246975421906,
+          "3": 0.05488691106438637
+        },
+        "remediation_effort": {
+          "0": 0.2856692671775818,
+          "1": 0.5426491498947144,
+          "2": 0.030023697763681412,
+          "3": 0.14165788888931274
+        },
+        "fix_urgency": {
+          "block_release": 0.0033343732357025146,
+          "this_sprint": 0.01175391860306263,
+          "backlog": 0.590427041053772,
+          "wont_fix_review": 0.39448460936546326
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 38
+    },
+    {
+      "title": "Type-check covers only `source`, so tests and `bench.ts` run without type checking",
+      "category": "reliability",
+      "severity": "low",
+      "file_path": "tsconfig.json",
+      "start_line": 10,
+      "end_line": 12,
+      "verbatim_excerpt": "\t\"include\": [\n\t\t\"source\"\n\t]",
+      "related_files": [
+        "package.json",
+        "bench.ts",
+        "test/debug.ts"
+      ],
+      "description": "`tsc` runs against `tsconfig.json`, which includes only `source`, while tests run through `tsx` (type stripping) and `bench.ts` is in no project. `test/types.ts` only checks the generated declarations against a fixture.",
+      "attack_or_failure_scenario": "A test that calls an API with an invalid options shape still runs and passes because types are stripped, so the suite gives false confidence.",
+      "fix_guidance": "Add a `tsconfig.test.json` that includes `source`, `test`, `test-d` and `bench.ts` with `noEmit`, and run it as part of `npm test`.",
+      "cwe_or_tag": "CWE-1053",
+      "id": "RX-09",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "tsconfig.json": {
+          "start": 1,
+          "code": "{\n\t\"extends\": \"@sindresorhus/tsconfig\",\n\t\"compilerOptions\": {\n\t\t\"outDir\": \"dist\",\n\t\t\"rootDir\": \"source\",\n\t\t\"types\": [\n\t\t\t\"node\"\n\t\t]\n\t},\n\t\"include\": [\n\t\t\"source\"\n\t]\n}"
+        },
+        "package.json": {
+          "start": 1,
+          "code": "{\n\t\"name\": \"p-queue\",\n\t\"version\": \"10.0.0\",\n\t\"description\": \"Promise queue with concurrency control\",\n\t\"license\": \"MIT\",\n\t\"repository\": \"sindresorhus/p-queue\",\n\t\"funding\": \"https://github.com/sponsors/sindresorhus\",\n\t\"type\": \"module\",\n\t\"exports\": {\n\t\t\".\": {\n\t\t\t\"types\": \"./dist/index.d.ts\",\n\t\t\t\"default\": \"./dist/index.js\"\n\t\t}\n\t},\n\t\"sideEffects\": false,\n\t\"engines\": {\n\t\t\"node\": \">=22\"\n\t},\n\t\"scripts\": {\n\t\t\"build\": \"del-cli dist && tsc\",\n\t\t\"test\": \"xo && node --import=tsx/esm --test --test-timeout=60000 test/*.ts && del-cli dist && tsc && nz\",\n\t\t\"bench\": \"node --import=tsx/esm --experimental-bench --bench bench.ts\",\n\t\t\"prepublishOnly\": \"npm run build\"\n\t},\n\t\"files\": [\n\t\t\"dist\"\n\t],\n\t\"keywords\": [\n\t\t\"promise\",\n\t\t\"queue\",\n\t\t\"enqueue\",\n\t\t\"limit\",\n\t\t\"limited\",\n\t\t\"concurrency\",\n\t\t\"throttle\",\n\t\t\"throat\",\n\t\t\"rate\",\n\t\t\"batch\",\n\t\t\"ratelimit\",\n\t\t\"priority\",\n\t\t\"priorityqueue\",\n\t\t\"fifo\",\n\t\t\"job\",\n\t\t\"task\",\n\t\t\"async\",\n\t\t\"await\",\n\t\t\"promises\",\n\t\t\"bluebird\"\n\t],\n\t\"devDependencies\": {\n\t\t\"@sindresorhus/tsconfig\": \"^8.1.0\",\n\t\t\"@types/node\": \"^26.6.5\",\n\t\t\"del-cli\": \"^8.0.1\",\n\t\t\"delay\": \"^7.0.0\",\n\t\t\"nz\": \"^0.1.0\",\n\t\t\"p-defer\": \"^4.0.1\",\n\t\t\"random-int\": \"^3.1.0\",\n\t\t\"time-span\": \"^5.1.0\",\n\t\t\"tsx\": \"^4.23.15\",\n\t\t\"typescript\": \"^6.0.3\",\n\t\t\"xo\": \"^5.0.1\""
+        },
+        "bench.ts": {
+          "start": 1,
+          "code": "// Run some of the benchmarks: node --import=tsx/esm --experimental-bench --bench-name-pattern=priority --bench bench.ts\nimport {bench} from 'node:bench';\nimport PQueue from './source/index.js';\nimport PriorityQueue from './source/priority-queue.js';\n\nconst smallTaskCount = 100;\nconst largeBacklogTaskCount = 10_000;\nconst options = {warmup: 10, samples: 100};\n\nconst noop = () => undefined;\n\n// `@types/node` does not have types for `node:bench` yet.\ntype BenchContext = {\n\tstart: () => void;\n\tend: (operations: number) => void;\n};\n\nbench('baseline', options, async (context: BenchContext) => {\n\tconst queue = new PQueue();\n\n\tcontext.start();\n\tfor (let i = 0; i < smallTaskCount; i++) {\n\t\tqueue.add(noop);\n\t}\n\n\tawait queue.onEmpty();\n\tcontext.end(smallTaskCount);\n});\n\nbench('operation with random priority', options, async (context: BenchContext) => {\n\tconst queue = new PQueue();\n\n\tcontext.start();\n\tfor (let i = 0; i < smallTaskCount; i++) {\n\t\tqueue.add(noop, {\n\t\t\tpriority: Math.trunc(Math.random() * smallTaskCount),\n\t\t});\n\t}\n\n\tawait queue.onEmpty();\n\tcontext.end(smallTaskCount);\n});\n\nbench('operation with increasing priority', options, async (context: BenchContext) => {\n\tconst queue = new PQueue();\n\n\tcontext.start();\n\tfor (let i = 0; i < smallTaskCount; i++) {\n\t\tqueue.add(noop, {\n\t\t\tpriority: i,\n\t\t});\n\t}\n\n\tawait queue.onEmpty();\n\tcontext.end(smallTaskCount);\n});\n\nbench('large-fifo-backlog', options, async (context: BenchContext) => {\n\tconst queue = new PQueue({autoStart: false});\n\n\tcontext.start();"
+        },
+        "test/debug.ts": {
+          "start": 1,
+          "code": "import {test} from 'node:test';\nimport assert from 'node:assert/strict';\nimport delay from 'delay';\nimport pDefer from 'p-defer';\nimport PQueue from '../source/index.js';\nimport {flush, FifoQueue} from './helpers.js';\n\ntest('runningTasks returns current running tasks', async () => {\n\tconst queue = new PQueue({concurrency: 2});\n\n\tconst task1 = queue.add(async ({id}) => {\n\t\tawait delay(100);\n\t\treturn id;\n\t}, {id: 'task1', priority: 1});\n\n\tconst task2 = queue.add(async ({id}) => {\n\t\tawait delay(100);\n\t\treturn id;\n\t}, {id: 'task2', priority: 2});\n\n\tconst task3 = queue.add(async ({id}) => {\n\t\tawait delay(100);\n\t\treturn id;\n\t}, {id: 'task3', priority: 0});\n\n\t// Wait a bit for tasks to start\n\tawait delay(20);\n\n\t// Check running tasks\n\tconst running = queue.runningTasks;\n\tassert.equal(running.length, 2);\n\n\t// Check that we have running tasks with IDs\n\tconst runningIds = running.map(t => t.id).filter(id => id !== undefined);\n\tassert.equal(runningIds.length, 2);\n\tassert.ok(runningIds.includes('task1') || runningIds.includes('task2') || runningIds.includes('task3'));\n\n\t// Check that priorities are included (should have 2 tasks running)\n\tconst priorities = running.map(task => task.priority);\n\tassert.equal(priorities.length, 2);\n\tassert.ok(priorities.every(priority => [0, 1, 2].includes(priority)));\n\n\t// Check that startTime is set\n\tassert.ok(running.every(task => task.startTime > 0));\n\tassert.ok(running.every(task => task.startTime <= Date.now()));\n\n\tawait queue.onIdle();\n});\n\ntest('runningTasks returns empty array when no tasks running', async () => {\n\tconst queue = new PQueue({concurrency: 2});\n\n\t// No tasks running initially\n\tassert.equal(queue.runningTasks.length, 0);\n\n\tconst task = queue.add(async () => delay(50));\n\tawait queue.onIdle();\n\n\t// No tasks running after completion\n\tassert.equal(queue.runningTasks.length, 0);\n});"
+        }
+      },
+      "is_real_bug": 0.73237544298172,
+      "false_positive_risk": 0.7392211556434631,
+      "impact_score": 0.21879920456558466,
+      "impact_confidence": 0.7812007954344153,
+      "exploitability_impact": 0.07293306818852822,
+      "remediation_effort": 0.9210095107555389,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.9121441841125488,
+          "1": 0.020218389108777046,
+          "2": 0.004331234376877546,
+          "3": 0.06330611556768417
+        },
+        "remediation_effort": {
+          "0": 0.4748002886772156,
+          "1": 0.3005964159965515,
+          "2": 0.05339692533016205,
+          "3": 0.17120641469955444
+        },
+        "fix_urgency": {
+          "block_release": 0.0037399723660200834,
+          "this_sprint": 0.013022899627685547,
+          "backlog": 0.5735748410224915,
+          "wont_fix_review": 0.4096622169017792
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 38
+    }
+  ],
+  "rejected_candidates": [],
+  "dependency_edges": [
+    {
+      "source_file": ".github/workflows/main.yml",
+      "target_file": "package.json",
+      "relation": "ci_install",
+      "finding_ids": [
+        "RX-02",
+        "RX-04",
+        "RX-05"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "bench.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "bench.ts",
+      "target_file": "source/priority-queue.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "source/index.ts",
+      "target_file": "package.json",
+      "relation": "runtime_contract",
+      "finding_ids": [
+        "RX-01"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "source/index.ts",
+      "target_file": "source/options.ts",
+      "relation": "id_contract",
+      "finding_ids": [
+        "RX-03"
+      ],
+      "edge_source": "both"
+    },
+    {
+      "source_file": "source/index.ts",
+      "target_file": "source/priority-queue.ts",
+      "relation": "remove_and_priority",
+      "finding_ids": [
+        "RX-03",
+        "RX-06",
+        "RX-07",
+        "RX-08"
+      ],
+      "edge_source": "both"
+    },
+    {
+      "source_file": "source/index.ts",
+      "target_file": "source/queue.ts",
+      "relation": "remove_contract",
+      "finding_ids": [
+        "RX-03",
+        "RX-07"
+      ],
+      "edge_source": "both"
+    },
+    {
+      "source_file": "source/options.ts",
+      "target_file": "source/priority-queue.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "source/options.ts",
+      "target_file": "source/queue.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "source/priority-queue.ts",
+      "target_file": "source/lower-bound.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "source/priority-queue.ts",
+      "target_file": "source/options.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "source/priority-queue.ts",
+      "target_file": "source/queue.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test-d/index.test-d.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/advanced.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/advanced.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/basic.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/basic.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/debug.ts",
+      "target_file": "source/index.ts",
+      "relation": "asserts_public_shape",
+      "finding_ids": [
+        "RX-10"
+      ],
+      "edge_source": "both"
+    },
+    {
+      "source_file": "test/debug.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/helpers.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/priority-queue.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/priority-queue.ts",
+      "target_file": "source/priority-queue.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/priority-queue.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/rate-limit.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/rate-limit.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/strict.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/strict.ts",
+      "target_file": "test/helpers.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "test/validation.ts",
+      "target_file": "source/index.ts",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "tsconfig.json",
+      "target_file": "test/debug.ts",
+      "relation": "type_check_scope",
+      "finding_ids": [
+        "RX-09",
+        "RX-10"
+      ],
+      "edge_source": "finding_trace"
+    }
+  ],
+  "run_id": "show-c6c1fcdd66f64e8c8e9794ab2ce83067",
+  "manifest": {
+    "repo": "sindresorhus/p-queue",
+    "commit": "7f272ab",
+    "files_included": 26,
+    "files_omitted": 1,
+    "total_lines": 10731,
+    "tokens": 128862,
+    "truncated_files": [],
+    "excluded_files": [
+      ".npmrc"
+    ],
+    "tree": [
+      ".editorconfig",
+      ".gitattributes",
+      ".github/security.md",
+      ".github/workflows/main.yml",
+      ".gitignore",
+      "bench.ts",
+      "license",
+      "package.json",
+      "readme.md",
+      "source/index.ts",
+      "source/lower-bound.ts",
+      "source/options.ts",
+      "source/priority-queue.ts",
+      "source/queue.ts",
+      "test-d/index.test-d.ts",
+      "test/advanced.ts",
+      "test/basic.ts",
+      "test/debug.ts",
+      "test/fixtures/types.ts",
+      "test/helpers.ts",
+      "test/priority-queue.ts",
+      "test/rate-limit.ts",
+      "test/strict.ts",
+      "test/types.ts",
+      "test/validation.ts",
+      "tsconfig.json"
+    ]
+  },
+  "status": "completed",
+  "mode": "live",
+  "created_at": "2026-12-18T17:10:04.049138+00:00",
+  "telemetry": {
+    "tokens": 128862,
+    "input_tokens": 506743,
+    "cached_tokens": 375552,
+    "output_tokens": 124571,
+    "reasoning_tokens": 115532,
+    "snap_tokens": 26936,
+    "ttft": 98.17200000000594,
+    "verified_pct": 100.0,
+    "cache_warming": false,
+    "cache_hit": 74.1,
+    "cost": 0.080238,
+    "passes": [
+      {
+        "stage": "security",
+        "input_tokens": 125471,
+        "output_tokens": 10565,
+        "cached_tokens": 0,
+        "reasoning_tokens": 8789
+      },
+      {
+        "stage": "architecture_drift",
+        "input_tokens": 125605,
+        "output_tokens": 31381,
+        "cached_tokens": 125184,
+        "reasoning_tokens": 29595
+      },
+      {
+        "stage": "logic_concurrency",
+        "input_tokens": 125625,
+        "output_tokens": 60343,
+        "cached_tokens": 125184,
+        "reasoning_tokens": 59234
+      },
+      {
+        "stage": "judge",
+        "input_tokens": 130042,
+        "output_tokens": 22282,
+        "cached_tokens": 125184,
+        "reasoning_tokens": 17914
+      }
+    ],
+    "total_input_tokens": 533679,
+    "models": [
+      "subq-savant-1.4",
+      "subq-snap-1.3"
+    ],
+    "candidate_count": 11
+  },
+  "ablation_metrics": {
+    "baseline_finding_count": 5,
+    "consensus_finding_count": 10,
+    "pass4_rejected_false_positives": 0,
+    "rejection_rate_pct": 0.0,
+    "agreement_breakdown": {
+      "one_of_three": 9,
+      "two_of_three": 1,
+      "three_of_three": 0
+    },
+    "baseline_evidence_verified_pct": 100.0,
+    "consensus_evidence_verified_pct": 100.0,
+    "snap_flagged_for_human_review_count": 5,
+    "cache_hit_ratio_pct": 74.1,
+    "baseline_latency_s": 692.844,
+    "consensus_latency_s": 897.64,
+    "baseline_usage": {
+      "input_tokens": 125387,
+      "output_tokens": 60367,
+      "cached_tokens": 125184,
+      "reasoning_tokens": 58338
+    },
+    "baseline_est_cost_usd": 0.031456,
+    "consensus_est_cost_usd": 0.080238
+  },
+  "semgrep_rules": {
+    "RX-03": {
+      "rule_id": "repoxray-rx-03",
+      "language": "typescript",
+      "severity": "WARNING",
+      "message": "Aborting a waiting task with a duplicate id can remove a different task from a custom queue, leaving its promise pending forever.",
+      "yaml_content": "rules:\n- id: repoxray-rx-03\n  languages:\n  - typescript\n  message: Aborting a waiting task with a duplicate id can remove a different task\n    from a custom queue, leaving its promise pending forever.\n  severity: WARNING\n  pattern: this.#queue.remove(id)\n",
+      "explanation": "Matches the pre-fix abort handler's removal by id for non-PriorityQueue classes. Limitation: this is a local marker; a fix that enforces unique ids at add() time could keep the line while making it correct, so review the surrounding contract when it fires.",
+      "enforceability": "high",
+      "validation_method": "semgrep_cli"
+    },
+    "RX-02": {
+      "rule_id": "repoxray-rx-02",
+      "language": "yaml",
+      "severity": "INFO",
+      "message": "CI installs unpinned dependencies with `npm install` and no committed lockfile",
+      "yaml_content": "rules:\n- id: repoxray-rx-02\n  languages:\n  - yaml\n  message: CI installs unpinned dependencies with `npm install` and no committed lockfile\n  severity: INFO\n  pattern-regex: ^\\s*-\\s*run:\\s*npm install\\s*$\n",
+      "explanation": "Matches the cited regression marker in the workflow YAML. This is a syntactic check only: it cannot verify whether a lockfile is committed or whether the resolved dependency tree is reproducible, so review the lockfile change alongside it.",
+      "enforceability": "high",
+      "validation_method": "semgrep_cli"
+    },
+    "RX-04": {
+      "rule_id": "repoxray-rx-04",
+      "language": "generic",
+      "severity": "INFO",
+      "message": "Workflow does not restrict GITHUB_TOKEN permissions",
+      "yaml_content": "",
+      "explanation": "Matches the adjacency of the last trigger and `jobs:`, which breaks once a top-level `permissions:` block is inserted, though it does not catch job-level permissions or reordered triggers.",
+      "enforceability": "manual_only",
+      "validation_method": null
+    },
+    "RX-01": {
+      "rule_id": "repoxray-rx-01",
+      "language": "generic",
+      "severity": "WARNING",
+      "message": "engines.node allows Node 22.0-22.2, but async context propagation requires Node 22.3 or later (process.getBuiltinModule). Raise the minimum to >=22.3.0.",
+      "yaml_content": "rules:\n- id: repoxray-rx-01\n  languages:\n  - generic\n  message: engines.node allows Node 22.0-22.2, but async context propagation requires\n    Node 22.3 or later (process.getBuiltinModule). Raise the minimum to >=22.3.0.\n  severity: WARNING\n  pattern-regex: '\"node\"\\s*:\\s*\">=22(\\.0|\\.1|\\.2)?\"'\n",
+      "explanation": "Matches the pre-fix engines entry (>=22, >=22.0, >=22.1, >=22.2) in package.json and stops matching once the minimum is raised to >=22.3.0. It is a single-line syntactic marker; it cannot tell which package.json it is or whether the async_hooks fallback was added, so treat it as a regression tripwire only.",
+      "enforceability": "medium",
+      "validation_method": "semgrep_cli"
+    }
+  },
+  "showcase": true
+}

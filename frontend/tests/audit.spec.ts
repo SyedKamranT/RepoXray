@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import type { Run, Summary } from "../src/lib/types";
 
 const base = process.env.TEST_URL || "http://localhost:3000";
 test.use({
@@ -94,7 +95,10 @@ test("Investigator streams quick replies, isolates full context and handles stop
 }) => {
   const requests: Array<{ scope: string; parent_response_id: string | null }> =
     [];
-  await page.route("**/api/runs/demo-hono", async (route) => {
+  const [example]: Summary[] = await (
+    await page.request.get(`${base}/api/showcase`)
+  ).json();
+  await page.route(`**/api/runs/${example.run_id}`, async (route) => {
     const res = await route.fetch();
     const run = await res.json();
     await route.fulfill({
@@ -107,7 +111,7 @@ test("Investigator streams quick replies, isolates full context and handles stop
     });
   });
   await page.route(
-    "**/api/runs/demo-hono/findings/*/investigate",
+    `**/api/runs/${example.run_id}/findings/*/investigate`,
     async (route) => {
       if (route.request().method() === "GET")
         return route.fulfill({ json: [] });
@@ -142,7 +146,7 @@ test("Investigator streams quick replies, isolates full context and handles stop
       });
     },
   );
-  await page.goto(`${base}/audit/demo-hono`);
+  await page.goto(`${base}/audit/${example.run_id}`);
   await page.getByRole("button", { name: "Deep-dive" }).first().click();
   const ask = page.getByRole("button", { name: "Explain root cause" });
   await ask.click();
@@ -178,20 +182,51 @@ test("showcase, evidence, graph, calibration, chat and exports", async ({
   await expect(page.locator(".repo").first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   if (process.env.CAPTURE)
-    await page.screenshot({ path: "../docs/launcher.png" });
-  await page.getByRole("link", { name: /honojs/ }).click();
-  await expect(page.locator(".finding")).toHaveCount(3, { timeout: 25000 });
-  if (process.env.CAPTURE) await page.screenshot({ path: "../docs/audit.png" });
-  await page.getByLabel("Search findings").fill("options");
+    await page.screenshot({
+      path: "../docs/launcher.png",
+      animations: "disabled",
+    });
+  const gallery: Summary[] = await (
+    await page.request.get(`${base}/api/showcase`)
+  ).json();
+  const reports: Run[] = await Promise.all(
+    gallery.map(async (s) =>
+      (await page.request.get(`${base}/api/runs/${s.run_id}`)).json(),
+    ),
+  );
+  const report = reports.find((r) =>
+    r.findings.some((f) => f.fix_diff.includes("\n+") && f.evidence_verified),
+  )!;
+  expect(report).toBeDefined();
+  const target = report.findings.find(
+    (f) => f.fix_diff.includes("\n+") && f.evidence_verified,
+  )!;
+  await page.locator(`a[href="/audit/${report.run_id}"]`).click();
+  await expect(page.locator(".finding")).toHaveCount(report.findings.length, {
+    timeout: 25000,
+  });
+  if (process.env.CAPTURE)
+    await page.screenshot({
+      path: "../docs/audit.png",
+      animations: "disabled",
+    });
+  await page.getByLabel("Search findings").fill(target.title);
   await expect(page.locator(".finding")).toHaveCount(1);
   await page.getByText("Reset", { exact: true }).click();
-  await page.getByRole("button", { name: "Inspect code" }).first().click();
+  await page
+    .locator(".finding")
+    .filter({ hasText: target.title })
+    .getByRole("button", { name: "Inspect code" })
+    .click();
   await expect(page.locator(".source-code .cited span").first()).toBeAttached({
     timeout: 30000,
   });
   await page.getByRole("button", { name: "Split" }).click();
   await expect(page.locator(".added").last()).toContainText(
-    "await stream.close()",
+    target.fix_diff
+      .split("\n")
+      .filter((s) => s.startsWith("+"))
+      .at(-1)!,
   );
   await page.getByRole("button", { name: "Deep-dive" }).click();
   await page.getByRole("button", { name: "Explain root cause" }).click();
@@ -214,6 +249,102 @@ test("showcase, evidence, graph, calibration, chat and exports", async ({
   const file = page.waitForEvent("download", { timeout: 15000 });
   await page.getByText("SARIF 2.1.0").click();
   expect((await file).suggestedFilename()).toContain(".sarif");
+  expect(errors).toEqual([]);
+});
+test("saved live gallery: graph modes, validated YAML download and measured ablation", async ({
+  page,
+  request,
+}) => {
+  const health = await (await request.get(`${base}/api/health`)).json();
+  if (process.env.KEY_FREE)
+    expect(health).toEqual({ mode: "showcase_only", key_configured: false });
+  const gallery: Summary[] = await (
+    await request.get(`${base}/api/showcase`)
+  ).json();
+  expect(gallery).toHaveLength(3);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const item of gallery) {
+    expect(item.mode).toBe("live");
+    const run: Run = await (
+      await request.get(`${base}/api/runs/${item.run_id}`)
+    ).json();
+    const rules = Object.entries(run.semgrep_rules ?? {}).filter(
+      ([, r]) => r.validation_method,
+    );
+    expect(rules.length).toBeGreaterThanOrEqual(3);
+    const [id, rule] = rules[0];
+    const path = `${base}/audit/${run.run_id}`;
+    await page.goto(`${path}?view=code&finding=${id}`);
+    await expect(page.locator(".source-code .cited span").first()).toBeAttached(
+      { timeout: 30000 },
+    );
+    await page
+      .getByRole("button", { name: "Compile CI Rule (Semgrep)" })
+      .click();
+    await expect(page.locator(".rule-view")).toContainText("VALIDATED");
+    await expect(page.locator(".rule-view .source-code")).toContainText(
+      rule.rule_id,
+    );
+    await expect(
+      page.locator(".rule-view .source-code span").first(),
+    ).toBeAttached();
+    const res = await request.post(
+      `${base}/api/runs/${run.run_id}/findings/${id}/semgrep`,
+    );
+    expect((await res.json()).yaml_content).toBe(rule.yaml_content);
+    await page.getByRole("button", { name: "Export" }).click();
+    const download = page.waitForEvent("download");
+    await page.getByText("Semgrep Rules (.yml)", { exact: true }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("repoxray-rules.yml");
+    const { readFile } = await import("node:fs/promises");
+    const yaml = await readFile(await file.path(), "utf8");
+    const ids = Array.from(yaml.matchAll(/^- id: (.+)$/gm), (m) => m[1]);
+    expect(ids.sort()).toEqual(rules.map(([, r]) => r.rule_id).sort());
+    await page.getByRole("button", { name: "Evidence graph" }).click();
+    const focus = page.getByLabel("Focus graph on finding");
+    await expect(focus).not.toHaveValue("");
+    await focus.selectOption(id);
+    await expect(focus).toHaveValue(id);
+    await page.getByRole("button", { name: "All Edges", exact: true }).click();
+    await expect(page.locator(".graph-key")).toContainText(
+      `${run.dependency_edges.length} edges`,
+    );
+    await expect(
+      page.locator(".edge-static_import,.edge-both").first(),
+    ).toBeAttached();
+    await expect(
+      page.locator(".edge-finding_trace,.edge-both").first(),
+    ).toBeAttached();
+    const pager = page.getByLabel("Edge page");
+    const lastPage = Math.ceil(run.dependency_edges.length / 8) - 1;
+    await pager.selectOption(String(lastPage));
+    await expect(page.locator(".react-flow__edge")).toHaveCount(
+      run.dependency_edges.length - lastPage * 8,
+    );
+    await expect(
+      page.getByRole("button", { name: "Next", exact: true }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: "Finding Traces Only" }).click();
+    await expect(
+      page.locator(".edge-finding_trace,.edge-both").first(),
+    ).toBeAttached();
+    await expect(page.locator(".edge-static_import")).toHaveCount(0);
+    await page.getByRole("button", { name: "Static + Findings" }).click();
+    await page.getByRole("button", { name: /Telemetry/ }).click();
+    await expect(page.locator(".ablation")).toContainText("Empirical Ablation");
+    await expect(
+      page.locator(".ablation tbody tr").first().locator("td"),
+    ).toHaveText([
+      "Findings",
+      String(run.ablation_metrics!.baseline_finding_count),
+      String(run.findings.length),
+    ]);
+    await expect(
+      page.locator(".ablation .recharts-surface").first(),
+    ).toBeVisible();
+  }
   expect(errors).toEqual([]);
 });
 test("upload ZIP in mock mode and recover private history", async ({

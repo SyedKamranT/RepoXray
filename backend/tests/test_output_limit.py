@@ -111,6 +111,10 @@ def test_large_truncation_retries_only_one_stage(replay, target):
     ]
     assert all(body["max_output_tokens"] == 65536 for _, body in calls)
     assert len({body["prompt_cache_key"] for _, body in calls}) == 1
+    originals = [body for _, body in calls if body["reasoning"]["effort"] == "high"]
+    assert len({body["instructions"] for body in originals}) == 1
+    prefixes = {body["input"].split("\n\nEND SNAPSHOT\n")[0] for body in originals}
+    assert len(prefixes) == 1 and prefixes.pop().startswith("# REPOSITORY SNAPSHOT\n")
     first, second = [body for k, body in calls if k == target]
     assert first["input"] == second["input"]
     assert first["reasoning"] == {"effort": "high"} and second["reasoning"] == {"effort": "low"}

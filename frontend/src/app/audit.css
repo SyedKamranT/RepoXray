@@ -688,6 +688,83 @@
 .graph-drawer {
   width: min(860px, 100%);
 }
+.viewer .toolbar {
+  flex-wrap: wrap;
+  gap: 12px;
+  height: auto;
+  padding: 14px 18px;
+}
+.rule-details {
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.rule-details code {
+  color: var(--mint);
+}
+.graph-controls,
+.graph-key {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 12px;
+}
+.graph-key {
+  gap: 15px;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.graph-controls {
+  background: var(--surface);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.graph-controls button {
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+.graph-controls button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--mint);
+}
+.graph-controls button:hover {
+  color: var(--mint);
+}
+.graph-focus {
+  max-width: min(360px, 100%);
+  border-radius: 7px;
+  border: 1px solid var(--rim);
+  padding: 8px;
+  color: var(--ink);
+  background: var(--surface);
+  text-overflow: ellipsis;
+}
+.ablation {
+  margin-top: 28px;
+}
+.ablation-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: center;
+}
+.analysis .ablation-grid .scroll-table {
+  margin: 0;
+}
+.analysis .ablation-grid table {
+  min-width: 410px;
+}
+@media (max-width: 900px) {
+  .ablation-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .branch-select {
   margin: 24px 0 16px;
   color: var(--mint);

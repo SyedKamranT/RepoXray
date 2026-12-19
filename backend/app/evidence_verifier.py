@@ -1,6 +1,7 @@
 import re
 
 from unidiff import PatchSet
+from unidiff.patch import Line
 
 
 def verify(f, files):
@@ -31,7 +32,7 @@ def safe_patch(f, files):
     if not diff or not f["evidence_verified"] or not diff.startswith("--- a/"):
         return ""
     try:
-        patches = PatchSet(diff)
+        patches = PatchSet(diff.rstrip("\n") + "\n")
         if not patches:
             return ""
         out = []
@@ -45,11 +46,29 @@ def safe_patch(f, files):
                 or patch.target_file != "b/" + path
             ):
                 return ""
-            for h in patch:
+            previous_end = 0
+            for j, h in enumerate(patch):
                 old = [line.value.rstrip("\r\n") for line in h if not line.is_added]
                 i = h.source_start - 1
-                if i < 0 or not old or files[path][i : i + len(old)] != old:
+                end = i + len(old)
+                lines = files[path]
+                if i < previous_end or not old or lines[i:end] != old:
                     return ""
+                # Git interprets missing edge context as a file boundary. Supply
+                # unchanged neighboring lines without altering any proposed edit.
+                if not h[0].is_context and i > previous_end and h.target_start > 1:
+                    h.insert(0, Line(lines[i - 1] + "\n", " "))
+                    h.source_start -= 1
+                    h.target_start -= 1
+                    h.source_length += 1
+                    h.target_length += 1
+                next_start = patch[j + 1].source_start - 1 if j + 1 < len(patch) else len(lines)
+                if not h[-1].is_context and end < next_start and end < len(lines):
+                    h.append(Line(lines[end] + "\n", " "))
+                    h.source_length += 1
+                    h.target_length += 1
+                    end += 1
+                previous_end = end
             out.append(str(patch).rstrip("\n") + "\n")
         return "".join(out)
     except Exception:

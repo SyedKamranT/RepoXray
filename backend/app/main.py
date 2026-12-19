@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Literal
+from weakref import WeakValueDictionary
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -27,12 +28,14 @@ from .orchestrator import ReviewLimit, audit
 from .progress import Progress
 from .prompts import INVESTIGATOR
 from .repo_packer import InputError, from_github, from_zip, github
+from .semgrep_compiler import InvalidRule, bundle, compile_rule
 from .storage import Store
 from .subq_client import ProviderError, SubQEngine
 
 store = Store(cfg.DATA)
 jobs = {}
 tasks = set()
+rule_locks = WeakValueDictionary()
 
 
 @asynccontextmanager
@@ -178,6 +181,8 @@ async def history(request: Request):
 @app.get("/api/runs/{run_id}")
 async def detail(run_id: str, request: Request):
     run = public(await lookup(request, run_id))
+    if run["status"] == "completed":
+        run["semgrep_rules"] = await store.rules(run)
     if job := jobs.get(run_id):
         run["progress"] = job.progress.snapshot()
     return run
@@ -431,11 +436,55 @@ async def stream(run_id: str, request: Request):
     )
 
 
+@app.post("/api/runs/{run_id}/findings/{finding_id}/semgrep")
+async def semgrep(run_id: str, finding_id: str, request: Request):
+    run = await lookup(request, run_id)
+    f = next((f for f in run.get("findings", []) if f["id"] == finding_id), None)
+    if not f:
+        raise HTTPException(404, "Finding not found.")
+    if not f["evidence_verified"]:
+        raise HTTPException(409, "Only verified findings can be compiled.")
+    async with rule_locks.setdefault((run_id, finding_id), asyncio.Lock()):
+        if cached := (await store.rules(run)).get(finding_id):
+            return cached
+        if run_id in store.snapshots or run["mode"] != "live":
+            raise HTTPException(
+                409, "No precompiled rule for this finding. Choose a finding marked CI rule."
+            )
+        if run.get("byok") and not request.headers.get("X-SubQ-API-Key", "").strip():
+            raise HTTPException(401, "Enter the original SubQ key to compile.")
+        key = get_key(request)
+        try:
+            rule = await compile_rule(run, f, key)
+        except InvalidRule as exc:
+            raise HTTPException(422, str(exc)) from None
+        except Exception as exc:
+            raise HTTPException(502, error_message(exc)) from None
+        if any(s and s in json.dumps(rule, ensure_ascii=False) for s in (key, cfg.KEY)):
+            raise HTTPException(422, "Credential detected. Rule discarded.")
+        await store.add_rule(run_id, finding_id, rule)
+        return rule
+
+
 @app.get("/api/runs/{run_id}/export/{format}")
-async def download(run_id: str, format: Literal["sarif", "json", "patch", "markdown"], request: Request):
+async def download(
+    run_id: str, format: Literal["sarif", "json", "patch", "markdown", "semgrep"], request: Request
+):
     run = await lookup(request, run_id)
     if run["status"] != "completed":
         raise HTTPException(409, "Run not complete.")
+    if format == "semgrep":
+        try:
+            text = bundle(await store.rules(run))
+        except InvalidRule as exc:
+            raise HTTPException(409, str(exc)) from None
+        return Response(
+            text,
+            media_type="application/yaml",
+            headers={"Content-Disposition": 'attachment; filename="repoxray-rules.yml"'},
+        )
+    if format == "json":
+        run = {**run, "semgrep_rules": await store.rules(run)}
     body, mime, ext = export(run, format)
     return Response(
         body,

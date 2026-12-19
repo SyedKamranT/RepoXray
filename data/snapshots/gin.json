@@ -1,75 +1,93 @@
 {
-  "executive_summary": "Illustrative review of gin-gonic/gin. Citations are checked against the packed files. Votes, grades, probabilities and model usage are simulated.",
+  "executive_summary": "Pass 4 merged 19 raw candidates into 14 surviving findings, rejecting 1. Four candidates were duplicates of the same underlying defect and were merged (Go-version drift, nil-pointer validator panic, AsciiJSON escapes, Makefile tooling). The highest-signal issue is the remotely triggerable reflect panic in the default validator; the rest are lower-severity reliability, concurrency and configuration drifts, each re-verified line by line against the snapshot. One candidate (default trusted proxies) was dropped as documented, intentional behavior.",
   "health_grade": "B",
   "findings": [
     {
-      "title": "Mode state published in two independent writes",
-      "category": "concurrency",
-      "severity": "medium",
-      "file_path": "mode.go",
-      "start_line": 77,
-      "end_line": 77,
-      "verbatim_excerpt": "\tmodeName.Store(value)",
+      "title": "Nil pointer element in a bound slice panics the default validator",
+      "category": "reliability",
+      "severity": "high",
+      "file_path": "binding/default_validator.go",
+      "start_line": 54,
+      "end_line": 57,
+      "verbatim_excerpt": "\tcase reflect.Pointer:\n\t\tif value.Elem().Kind() != reflect.Struct {\n\t\t\treturn v.ValidateStruct(value.Elem().Interface())\n\t\t}",
       "related_files": [
-        "mode_test.go",
-        "debug.go"
+        "binding/binding.go",
+        "binding/default_validator_test.go"
       ],
-      "description": "Concurrent SetMode calls can interleave the numeric mode and its display name. This matters only when an application changes modes concurrently.",
-      "attack_or_failure_scenario": "Concurrent SetMode calls can interleave the numeric mode and its display name. This matters only when an application changes modes concurrently.",
-      "fix_guidance": "Keep mode changes in startup or derive both representations from one atomic value.",
-      "cwe_or_tag": "concurrency",
+      "description": "ValidateStruct recurses into slice/array elements, but for a Pointer kind it calls value.Elem().Interface() without an IsNil check. For a nil pointer, Elem() is the zero Value (Kind Invalid), so Interface() panics. This also contradicts the StructValidator contract in binding/binding.go, which states the method should never panic.",
+      "attack_or_failure_scenario": "A handler binds `var items []*Item; c.ShouldBindJSON(&items)` and a client sends `[null]`. decodeJSON calls validate(), which walks the slice, hits the nil *Item and panics with \"reflect: call of reflect.Value.Interface on zero Value\" before the handler runs.",
+      "fix_guidance": "Short-circuit nil pointers before recursing: if value.IsNil() { return nil }. Add test cases for (*T)(nil) and []*T{nil}.",
+      "cwe_or_tag": "CWE-476",
       "id": "RX-01",
       "detected_by": [
-        "security",
         "logic_concurrency",
         "architecture_drift"
       ],
-      "agreement_count": 3,
-      "fix_diff": "",
-      "cross_file_hop_count": 2,
+      "agreement_count": 2,
+      "fix_diff": "--- a/binding/default_validator.go\n+++ b/binding/default_validator.go\n@@ -52,6 +52,9 @@\n \tvalue := reflect.ValueOf(obj)\n \tswitch value.Kind() {\n \tcase reflect.Pointer:\n+\t\tif value.IsNil() {\n+\t\t\treturn nil\n+\t\t}\n \t\tif value.Elem().Kind() != reflect.Struct {\n \t\t\treturn v.ValidateStruct(value.Elem().Interface())\n \t\t}\n",
+      "cross_file_hop_count": 1,
       "evidence_verified": true,
       "match": "Exact",
       "sources": {
-        "mode.go": {
-          "start": 17,
-          "code": "const EnvGinMode = \"GIN_MODE\"\n\nconst (\n\t// DebugMode indicates gin mode is debug.\n\tDebugMode = \"debug\"\n\t// ReleaseMode indicates gin mode is release.\n\tReleaseMode = \"release\"\n\t// TestMode indicates gin mode is test.\n\tTestMode = \"test\"\n)\n\nconst (\n\tdebugCode = iota\n\treleaseCode\n\ttestCode\n)\n\n// DefaultWriter is the default io.Writer used by Gin for debug output and\n// middleware output like Logger() or Recovery().\n// Note that both Logger and Recovery provides custom ways to configure their\n// output io.Writer.\n// To support coloring in Windows use:\n//\n//\timport \"github.com/mattn/go-colorable\"\n//\tgin.DefaultWriter = colorable.NewColorableStdout()\nvar DefaultWriter io.Writer = os.Stdout\n\n// DefaultErrorWriter is the default io.Writer used by Gin to debug errors\nvar DefaultErrorWriter io.Writer = os.Stderr\n\nvar (\n\tginMode  int32 = debugCode\n\tmodeName atomic.Value\n)\n\nfunc init() {\n\tmode := os.Getenv(EnvGinMode)\n\tSetMode(mode)\n}\n\n// SetMode sets gin mode according to input string.\nfunc SetMode(value string) {\n\tif value == \"\" {\n\t\tif flag.Lookup(\"test.v\") != nil {\n\t\t\tvalue = TestMode\n\t\t} else {\n\t\t\tvalue = DebugMode\n\t\t}\n\t}\n\n\tswitch value {\n\tcase DebugMode:\n\t\tatomic.StoreInt32(&ginMode, debugCode)\n\tcase ReleaseMode:\n\t\tatomic.StoreInt32(&ginMode, releaseCode)\n\tcase TestMode:\n\t\tatomic.StoreInt32(&ginMode, testCode)\n\tdefault:\n\t\tpanic(\"gin mode unknown: \" + value + \" (available mode: debug release test)\")\n\t}\n\tmodeName.Store(value)\n}\n\n// DisableBindValidation closes the default validator.\nfunc DisableBindValidation() {\n\tbinding.Validator = nil\n}\n\n// EnableJsonDecoderUseNumber sets true for binding.EnableDecoderUseNumber to\n// call the UseNumber method on the JSON Decoder instance.\nfunc EnableJsonDecoderUseNumber() {\n\tbinding.EnableDecoderUseNumber = true\n}\n\n// EnableJsonDecoderDisallowUnknownFields sets true for binding.EnableDecoderDisallowUnknownFields to\n// call the DisallowUnknownFields method on the JSON Decoder instance.\nfunc EnableJsonDecoderDisallowUnknownFields() {\n\tbinding.EnableDecoderDisallowUnknownFields = true\n}\n\n// Mode returns current gin mode.\nfunc Mode() string {\n\treturn modeName.Load().(string)\n}"
-        },
-        "mode_test.go": {
+        "binding/default_validator.go": {
           "start": 1,
-          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"os\"\n\t\"sync/atomic\"\n\t\"testing\"\n\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc init() {\n\tos.Setenv(EnvGinMode, TestMode)\n}\n\nfunc TestSetMode(t *testing.T) {\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\tos.Unsetenv(EnvGinMode)\n\n\tSetMode(\"\")\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\n\tSetMode(DebugMode)\n\tassert.Equal(t, int32(debugCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, DebugMode, Mode())\n\n\tSetMode(ReleaseMode)\n\tassert.Equal(t, int32(releaseCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, ReleaseMode, Mode())\n\n\tSetMode(TestMode)\n\tassert.Equal(t, int32(testCode), atomic.LoadInt32(&ginMode))\n\tassert.Equal(t, TestMode, Mode())\n\n\tassert.Panics(t, func() { SetMode(\"unknown\") })\n}\n\nfunc TestDisableBindValidation(t *testing.T) {\n\tv := binding.Validator\n\tassert.NotNil(t, binding.Validator)\n\tDisableBindValidation()\n\tassert.Nil(t, binding.Validator)\n\tbinding.Validator = v\n}\n\nfunc TestEnableJsonDecoderUseNumber(t *testing.T) {\n\tassert.False(t, binding.EnableDecoderUseNumber)\n\tEnableJsonDecoderUseNumber()\n\tassert.True(t, binding.EnableDecoderUseNumber)\n}\n\nfunc TestEnableJsonDecoderDisallowUnknownFields(t *testing.T) {\n\tassert.False(t, binding.EnableDecoderDisallowUnknownFields)\n\tEnableJsonDecoderDisallowUnknownFields()\n\tassert.True(t, binding.EnableDecoderDisallowUnknownFields)"
+          "code": "// Copyright 2017 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage binding\n\nimport (\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync\"\n\n\t\"github.com/go-playground/validator/v10\"\n)\n\ntype defaultValidator struct {\n\tonce     sync.Once\n\tvalidate *validator.Validate\n}\n\ntype SliceValidationError []error\n\n// Error concatenates all error elements in SliceValidationError into a single string separated by \\n.\nfunc (err SliceValidationError) Error() string {\n\tif len(err) == 0 {\n\t\treturn \"\"\n\t}\n\n\tvar b strings.Builder\n\tfor i := range len(err) {\n\t\tif err[i] != nil {\n\t\t\tif b.Len() > 0 {\n\t\t\t\tb.WriteString(\"\\n\")\n\t\t\t}\n\t\t\tb.WriteString(\"[\")\n\t\t\tb.WriteString(strconv.Itoa(i))\n\t\t\tb.WriteString(\"]: \")\n\t\t\tb.WriteString(err[i].Error())\n\t\t}\n\t}\n\treturn b.String()\n}\n\nvar _ StructValidator = (*defaultValidator)(nil)\n\n// ValidateStruct receives any kind of type, but only performed struct or pointer to struct type.\nfunc (v *defaultValidator) ValidateStruct(obj any) error {\n\tif obj == nil {\n\t\treturn nil\n\t}\n\n\tvalue := reflect.ValueOf(obj)\n\tswitch value.Kind() {\n\tcase reflect.Pointer:\n\t\tif value.Elem().Kind() != reflect.Struct {\n\t\t\treturn v.ValidateStruct(value.Elem().Interface())\n\t\t}\n\t\treturn v.validateStruct(obj)\n\tcase reflect.Struct:\n\t\treturn v.validateStruct(obj)\n\tcase reflect.Slice, reflect.Array:\n\t\tcount := value.Len()\n\t\tvalidateRet := make(SliceValidationError, 0)\n\t\tfor i := range count {\n\t\t\tif err := v.ValidateStruct(value.Index(i).Interface()); err != nil {\n\t\t\t\tvalidateRet = append(validateRet, err)\n\t\t\t}\n\t\t}\n\t\tif len(validateRet) == 0 {\n\t\t\treturn nil\n\t\t}\n\t\treturn validateRet\n\tdefault:\n\t\treturn nil\n\t}\n}\n\n// validateStruct receives struct type\nfunc (v *defaultValidator) validateStruct(obj any) error {\n\tv.lazyinit()\n\treturn v.validate.Struct(obj)\n}\n\n// Engine returns the underlying validator engine which powers the default\n// Validator instance. This is useful if you want to register custom validations\n// or struct level validations. See validator GoDoc for more info -\n// https://pkg.go.dev/github.com/go-playground/validator/v10\nfunc (v *defaultValidator) Engine() any {\n\tv.lazyinit()\n\treturn v.validate\n}\n\nfunc (v *defaultValidator) lazyinit() {\n\tv.once.Do(func() {\n\t\tv.validate = validator.New()\n\t\tv.validate.SetTagName(\"binding\")\n\t})\n}"
         },
-        "debug.go": {
+        "binding/binding.go": {
           "start": 1,
-          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"fmt\"\n\t\"html/template\"\n\t\"runtime\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync/atomic\"\n)\n\nconst ginSupportMinGoVer = 25\n\nvar runtimeVersion = runtime.Version()\n\n// IsDebugging returns true if the framework is running in debug mode.\n// Use SetMode(gin.ReleaseMode) to disable debug mode.\nfunc IsDebugging() bool {\n\treturn atomic.LoadInt32(&ginMode) == debugCode\n}\n\n// DebugPrintRouteFunc indicates debug log output format.\nvar DebugPrintRouteFunc func(httpMethod, absolutePath, handlerName string, nuHandlers int)\n\n// DebugPrintFunc indicates debug log output format.\nvar DebugPrintFunc func(format string, values ...any)\n\nfunc debugPrintRoute(httpMethod, absolutePath string, handlers HandlersChain) {\n\tif IsDebugging() {\n\t\tnuHandlers := len(handlers)\n\t\thandlerName := nameOfFunction(handlers.Last())\n\t\tif DebugPrintRouteFunc == nil {\n\t\t\tdebugPrint(\n\t\t\t\t\"%-6s %-25s --> %s (%d handlers)\\n\",\n\t\t\t\thttpMethod,\n\t\t\t\tabsolutePath,\n\t\t\t\thandlerName,\n\t\t\t\tnuHandlers,\n\t\t\t)\n\t\t} else {\n\t\t\tDebugPrintRouteFunc(httpMethod, absolutePath, handlerName, nuHandlers)\n\t\t}\n\t}\n}\n\nfunc debugPrintLoadTemplate(tmpl *template.Template) {\n\tif IsDebugging() {\n\t\tvar buf strings.Builder\n\t\tfor _, tmpl := range tmpl.Templates() {\n\t\t\tbuf.WriteString(\"\\t- \")\n\t\t\tbuf.WriteString(tmpl.Name())\n\t\t\tbuf.WriteString(\"\\n\")\n\t\t}\n\t\tdebugPrint(\"Loaded HTML Templates (%d): \\n%s\\n\", len(tmpl.Templates()), buf.String())\n\t}\n}\n"
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\n//go:build !nomsgpack\n\npackage binding\n\nimport \"net/http\"\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = \"application/json\"\n\tMIMEHTML              = \"text/html\"\n\tMIMEXML               = \"application/xml\"\n\tMIMEXML2              = \"text/xml\"\n\tMIMEPlain             = \"text/plain\"\n\tMIMEPOSTForm          = \"application/x-www-form-urlencoded\"\n\tMIMEMultipartPOSTForm = \"multipart/form-data\"\n\tMIMEPROTOBUF          = \"application/x-protobuf\"\n\tMIMEMSGPACK           = \"application/x-msgpack\"\n\tMIMEMSGPACK2          = \"application/msgpack\"\n\tMIMEYAML              = \"application/x-yaml\"\n\tMIMEYAML2             = \"application/yaml\"\n\tMIMETOML              = \"application/toml\"\n\tMIMEBSON              = \"application/bson\"\n)\n\n// Binding describes the interface which needs to be implemented for binding the\n// data present in the request such as JSON request body, query parameters or\n// the form POST.\ntype Binding interface {\n\tName() string\n\tBind(*http.Request, any) error\n}\n\n// BindingBody adds BindBody method to Binding. BindBody is similar with Bind,\n// but it reads the body from supplied bytes instead of req.Body.\ntype BindingBody interface { //nolint:revive // public API: renaming would break users\n\tBinding\n\tBindBody([]byte, any) error\n}\n\n// BindingUri adds BindUri method to Binding. BindUri is similar with Bind,\n// but it reads the Params.\ntype BindingUri interface { //nolint:revive // public API: renaming would break users\n\tName() string\n\tBindUri(map[string][]string, any) error\n}\n\n// StructValidator is the minimal interface which needs to be implemented in\n// order for it to be used as the validator engine for ensuring the correctness\n// of the request. Gin provides a default implementation for this using\n// https://github.com/go-playground/validator/tree/v10.6.1.\ntype StructValidator interface {\n\t// ValidateStruct can receive any kind of type and it should never panic, even if the configuration is not right.\n\t// If the received type is a slice|array, the validation should be performed travel on every element.\n\t// If the received type is not a struct or slice|array, any validation should be skipped and nil must be returned.\n\t// If the received type is a struct or pointer to a struct, the validation should be performed.\n\t// If the struct is not valid or the validation itself fails, a descriptive error should be returned.\n\t// Otherwise nil must be returned."
+        },
+        "binding/default_validator_test.go": {
+          "start": 1,
+          "code": "// Copyright 2020 Gin Core Team. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage binding\n\nimport (\n\t\"errors\"\n\t\"testing\"\n)\n\nfunc TestSliceValidationError(t *testing.T) {\n\ttests := []struct {\n\t\tname string\n\t\terr  SliceValidationError\n\t\twant string\n\t}{\n\t\t{\n\t\t\t\"has nil elements\",\n\t\t\tSliceValidationError{errors.New(\"test error\"), nil},\n\t\t\t\"[0]: test error\",\n\t\t},\n\t\t{\"has zero elements\", SliceValidationError{}, \"\"},\n\t\t{\n\t\t\t\"has one element\",\n\t\t\tSliceValidationError{errors.New(\"test one error\")},\n\t\t\t\"[0]: test one error\",\n\t\t},\n\t\t{\n\t\t\t\"has two elements\",\n\t\t\tSliceValidationError{\n\t\t\t\terrors.New(\"first error\"),\n\t\t\t\terrors.New(\"second error\"),\n\t\t\t},\n\t\t\t\"[0]: first error\\n[1]: second error\",\n\t\t},\n\t\t{\n\t\t\t\"has many elements\",\n\t\t\tSliceValidationError{\n\t\t\t\terrors.New(\"first error\"),\n\t\t\t\terrors.New(\"second error\"),\n\t\t\t\tnil,\n\t\t\t\tnil,\n\t\t\t\tnil,\n\t\t\t\terrors.New(\"last error\"),\n\t\t\t},\n\t\t\t\"[0]: first error\\n[1]: second error\\n[5]: last error\",\n\t\t},\n\t}\n\tfor _, tt := range tests {\n\t\tt.Run(tt.name, func(t *testing.T) {\n\t\t\tif got := tt.err.Error(); got != tt.want {\n\t\t\t\tt.Errorf(\"SliceValidationError.Error() = %v, want %v\", got, tt.want)\n\t\t\t}\n\t\t})\n\t}\n}\n\nfunc TestDefaultValidator(t *testing.T) {\n\ttype exampleStruct struct {\n\t\tA string `binding:\"max=8\"`"
         }
       },
-      "is_real_bug": 0.97,
-      "false_positive_risk": 0.03,
-      "impact_score": 1.4,
-      "impact_confidence": 0.97,
-      "exploitability_impact": 0.4666666666666666,
-      "remediation_effort": 1.6,
-      "fix_urgency": "backlog",
-      "probabilities": {},
-      "needs_human_review": false,
-      "composite_risk_score": 86
+      "is_real_bug": 0.9796038269996643,
+      "false_positive_risk": 0.12229479849338531,
+      "impact_score": 1.349988929927349,
+      "impact_confidence": 0.4148704558610916,
+      "exploitability_impact": 0.44999630997578305,
+      "remediation_effort": 0.933468128554523,
+      "fix_urgency": "this_sprint",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.11757031083106995,
+          "1": 0.44868817925453186,
+          "2": 0.39992380142211914,
+          "3": 0.03381771594285965
+        },
+        "remediation_effort": {
+          "0": 0.08876526355743408,
+          "1": 0.8921740055084229,
+          "2": 0.01588793843984604,
+          "3": 0.0031727487221360207
+        },
+        "fix_urgency": {
+          "block_release": 0.18096810579299927,
+          "this_sprint": 0.7436771392822266,
+          "backlog": 0.048221055418252945,
+          "wont_fix_review": 0.027133723720908165
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 76
     },
     {
-      "title": "Writer errors discarded by request logging",
-      "category": "reliability",
+      "title": "AsciiJSON emits malformed \\u escapes for non-BMP runes",
+      "category": "logic",
       "severity": "medium",
-      "file_path": "logger.go",
-      "start_line": 312,
-      "end_line": 312,
-      "verbatim_excerpt": "\t\t_, _ = io.WriteString(out, formatter(param))",
+      "file_path": "render/json.go",
+      "start_line": 165,
+      "end_line": 172,
+      "verbatim_excerpt": "\tfor _, r := range bytesconv.BytesToString(ret) {\n\t\tif r > unicode.MaxASCII {\n\t\t\tescapeBuf = fmt.Appendf(escapeBuf[:0], \"\\\\u%04x\", r) // Reuse escapeBuf\n\t\t\tbuffer.Write(escapeBuf)\n\t\t} else {\n\t\t\tbuffer.WriteByte(byte(r))\n\t\t}\n\t}",
       "related_files": [
-        "logger_test.go",
+        "render/render_test.go",
         "context.go"
       ],
-      "description": "A failing output writer can drop log entries without informing the application.",
-      "attack_or_failure_scenario": "A failing output writer can drop log entries without informing the application.",
-      "fix_guidance": "Provide an optional write error callback separate from the failing output stream.",
-      "cwe_or_tag": "reliability",
+      "description": "%04x sets a minimum width, not a maximum. Runes above U+FFFF (emoji, CJK extensions) produce five or six hex digits, e.g. \\u1f9e1, while a JSON \\u escape carries exactly four digits and astral code points need a surrogate pair. The existing tests only use 3-byte runes (\"GO语言\"), so this is uncovered.",
+      "attack_or_failure_scenario": "`c.AsciiJSON(200, gin.H{\"emoji\": \"🧡\"})` writes `\"\\u1f9e1\"`. The client decodes \\u1f9e as one code unit followed by a literal '1', silently corrupting the value with no error anywhere.",
+      "fix_guidance": "Encode runes above U+FFFF as a UTF-16 surrogate pair via utf16.EncodeRune and add a test with an emoji payload.",
+      "cwe_or_tag": "CWE-838",
       "id": "RX-02",
       "detected_by": [
         "logic_concurrency",
@@ -77,130 +95,2681 @@
       ],
       "agreement_count": 2,
       "fix_diff": "",
-      "cross_file_hop_count": 2,
+      "cross_file_hop_count": 1,
       "evidence_verified": true,
       "match": "Exact",
       "sources": {
-        "logger.go": {
-          "start": 252,
-          "code": "\tif out == nil {\n\t\tout = DefaultWriter\n\t}\n\n\tnotlogged := conf.SkipPaths\n\n\tisTerm := true\n\n\tif w, ok := out.(*os.File); !ok || os.Getenv(\"TERM\") == \"dumb\" ||\n\t\t(!isatty.IsTerminal(w.Fd()) && !isatty.IsCygwinTerminal(w.Fd())) {\n\t\tisTerm = false\n\t}\n\n\tvar skip map[string]struct{}\n\n\tif length := len(notlogged); length > 0 {\n\t\tskip = make(map[string]struct{}, length)\n\n\t\tfor _, path := range notlogged {\n\t\t\tskip[path] = struct{}{}\n\t\t}\n\t}\n\n\treturn func(c *Context) {\n\t\t// Start timer\n\t\tstart := time.Now()\n\t\tpath := c.Request.URL.Path\n\t\traw := c.Request.URL.RawQuery\n\n\t\t// Process request\n\t\tc.Next()\n\n\t\t// Log only when it is not being skipped\n\t\tif _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) {\n\t\t\treturn\n\t\t}\n\n\t\tparam := LogFormatterParams{\n\t\t\tRequest: c.Request,\n\t\t\tisTerm:  isTerm,\n\t\t\tKeys:    c.Keys,\n\t\t}\n\n\t\t// Stop timer\n\t\tparam.TimeStamp = time.Now()\n\t\tparam.Latency = param.TimeStamp.Sub(start)\n\n\t\tparam.ClientIP = c.ClientIP()\n\t\tparam.Method = c.Request.Method\n\t\tparam.StatusCode = c.Writer.Status()\n\t\tparam.ErrorMessage = c.Errors.ByType(ErrorTypePrivate).String()\n\n\t\tparam.BodySize = c.Writer.Size()\n\n\t\tif raw != \"\" && !conf.SkipQueryString {\n\t\t\tpath = path + \"?\" + raw\n\t\t}\n\n\t\tparam.Path = path\n\n\t\t_, _ = io.WriteString(out, formatter(param))\n\t}\n}"
+        "render/json.go": {
+          "start": 105,
+          "code": "\t\t}\n\t}\n\t_, err = w.Write(jsonBytes)\n\treturn err\n}\n\n// WriteContentType (SecureJSON) writes JSON ContentType.\nfunc (r SecureJSON) WriteContentType(w http.ResponseWriter) {\n\twriteContentType(w, jsonContentType)\n}\n\n// Render (JsonpJSON) marshals the given interface object and writes it and its callback with custom ContentType.\nfunc (r JsonpJSON) Render(w http.ResponseWriter) (err error) {\n\tr.WriteContentType(w)\n\tret, err := json.API.Marshal(r.Data)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tif r.Callback == \"\" {\n\t\t_, err = w.Write(ret)\n\t\treturn err\n\t}\n\n\tcallback := template.JSEscapeString(r.Callback)\n\tif _, err = w.Write(bytesconv.StringToBytes(callback)); err != nil {\n\t\treturn err\n\t}\n\n\tif _, err = w.Write(bytesconv.StringToBytes(\"(\")); err != nil {\n\t\treturn err\n\t}\n\n\tif _, err = w.Write(ret); err != nil {\n\t\treturn err\n\t}\n\n\tif _, err = w.Write(bytesconv.StringToBytes(\");\")); err != nil {\n\t\treturn err\n\t}\n\n\treturn nil\n}\n\n// WriteContentType (JsonpJSON) writes Javascript ContentType.\nfunc (r JsonpJSON) WriteContentType(w http.ResponseWriter) {\n\twriteContentType(w, jsonpContentType)\n}\n\n// Render (AsciiJSON) marshals the given interface object and writes it with custom ContentType.\nfunc (r AsciiJSON) Render(w http.ResponseWriter) error {\n\tr.WriteContentType(w)\n\tret, err := json.API.Marshal(r.Data)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tvar buffer bytes.Buffer\n\tescapeBuf := make([]byte, 0, 6) // Preallocate 6 bytes for Unicode escape sequences\n\n\tfor _, r := range bytesconv.BytesToString(ret) {\n\t\tif r > unicode.MaxASCII {\n\t\t\tescapeBuf = fmt.Appendf(escapeBuf[:0], \"\\\\u%04x\", r) // Reuse escapeBuf\n\t\t\tbuffer.Write(escapeBuf)\n\t\t} else {\n\t\t\tbuffer.WriteByte(byte(r))\n\t\t}\n\t}\n\n\t_, err = w.Write(buffer.Bytes())\n\treturn err\n}\n\n// WriteContentType (AsciiJSON) writes JSON ContentType.\nfunc (r AsciiJSON) WriteContentType(w http.ResponseWriter) {\n\twriteContentType(w, jsonASCIIContentType)\n}\n\n// Render (PureJSON) writes custom ContentType and encodes the given interface object.\nfunc (r PureJSON) Render(w http.ResponseWriter) error {\n\tr.WriteContentType(w)\n\tencoder := json.API.NewEncoder(w)\n\tencoder.SetEscapeHTML(false)\n\treturn encoder.Encode(r.Data)\n}\n\n// WriteContentType (PureJSON) writes custom ContentType.\nfunc (r PureJSON) WriteContentType(w http.ResponseWriter) {\n\twriteContentType(w, jsonContentType)\n}"
         },
-        "logger_test.go": {
+        "render/render_test.go": {
           "start": 1,
-          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc init() {\n\tSetMode(TestMode)\n}\n\nfunc TestLogger(t *testing.T) {\n\tbuffer := new(strings.Builder)\n\trouter := New()\n\trouter.Use(LoggerWithWriter(buffer))\n\trouter.GET(\"/example\", func(c *Context) {})\n\trouter.POST(\"/example\", func(c *Context) {})\n\trouter.PUT(\"/example\", func(c *Context) {})\n\trouter.DELETE(\"/example\", func(c *Context) {})\n\trouter.PATCH(\"/example\", func(c *Context) {})\n\trouter.HEAD(\"/example\", func(c *Context) {})\n\trouter.OPTIONS(\"/example\", func(c *Context) {})\n\n\tPerformRequest(router, http.MethodGet, \"/example?a=100\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodGet)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\tassert.Contains(t, buffer.String(), \"a=100\")\n\n\t// I wrote these first (extending the above) but then realized they are more\n\t// like integration tests because they test the whole logging process rather\n\t// than individual functions. I'm not sure where these should go.\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodPost, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodPost)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodPut, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodPut)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()\n\tPerformRequest(router, http.MethodDelete, \"/example\")\n\tassert.Contains(t, buffer.String(), \"200\")\n\tassert.Contains(t, buffer.String(), http.MethodDelete)\n\tassert.Contains(t, buffer.String(), \"/example\")\n\n\tbuffer.Reset()"
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage render\n\nimport (\n\t\"encoding/xml\"\n\t\"errors\"\n\t\"html/template\"\n\t\"io\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\n\ttestdata \"github.com/gin-gonic/gin/testdata/protoexample\"\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"go.mongodb.org/mongo-driver/v2/bson\"\n\t\"google.golang.org/protobuf/proto\"\n)\n\nfunc TestRenderJSON(t *testing.T) {\n\tw := httptest.NewRecorder()\n\tdata := map[string]any{\n\t\t\"foo\":  \"bar\",\n\t\t\"html\": \"<b>\",\n\t}\n\n\t(JSON{data}).WriteContentType(w)\n\tassert.Equal(t, \"application/json; charset=utf-8\", w.Header().Get(\"Content-Type\"))\n\n\terr := (JSON{data}).Render(w)\n\n\trequire.NoError(t, err)\n\tassert.JSONEq(t, \"{\\\"foo\\\":\\\"bar\\\",\\\"html\\\":\\\"\\\\u003cb\\\\u003e\\\"}\", w.Body.String())\n\tassert.Equal(t, \"application/json; charset=utf-8\", w.Header().Get(\"Content-Type\"))\n}\n\nfunc TestRenderJSONError(t *testing.T) {\n\tw := httptest.NewRecorder()\n\tdata := make(chan int)\n\n\t// json: unsupported type: chan int\n\trequire.Error(t, (JSON{data}).Render(w))\n}\n\nfunc TestRenderIndentedJSON(t *testing.T) {\n\tw := httptest.NewRecorder()\n\tdata := map[string]any{\n\t\t\"foo\": \"bar\",\n\t\t\"bar\": \"foo\",\n\t}\n\n\terr := (IndentedJSON{data}).Render(w)\n\n\trequire.NoError(t, err)\n\tassert.JSONEq(t, \"{\\n    \\\"bar\\\": \\\"foo\\\",\\n    \\\"foo\\\": \\\"bar\\\"\\n}\", w.Body.String())"
         },
         "context.go": {
           "start": 1,
           "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"log\"\n\t\"maps\"\n\t\"math\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/render\"\n)\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = binding.MIMEJSON\n\tMIMEHTML              = binding.MIMEHTML\n\tMIMEXML               = binding.MIMEXML\n\tMIMEXML2              = binding.MIMEXML2\n\tMIMEPlain             = binding.MIMEPlain\n\tMIMEPOSTForm          = binding.MIMEPOSTForm\n\tMIMEMultipartPOSTForm = binding.MIMEMultipartPOSTForm\n\tMIMEYAML              = binding.MIMEYAML\n\tMIMEYAML2             = binding.MIMEYAML2\n\tMIMETOML              = binding.MIMETOML\n\tMIMEPROTOBUF          = binding.MIMEPROTOBUF\n\tMIMEBSON              = binding.MIMEBSON\n)\n\n// BodyBytesKey indicates a default body bytes key.\nconst BodyBytesKey = \"_gin-gonic/gin/bodybyteskey\"\n\n// ContextKey is the key that a Context returns itself for.\nconst ContextKey = \"_gin-gonic/gin/contextkey\"\n\ntype ContextKeyType int\n\nconst ContextRequestKey ContextKeyType = 0\n\n// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {"
         }
       },
-      "is_real_bug": 0.84,
-      "false_positive_risk": 0.16,
-      "impact_score": 1.4,
-      "impact_confidence": 0.84,
-      "exploitability_impact": 0.4666666666666666,
-      "remediation_effort": 1.6,
-      "fix_urgency": "backlog",
-      "probabilities": {},
+      "is_real_bug": 0.9881269335746765,
+      "false_positive_risk": 0.05438269302248955,
+      "impact_score": 0.9878403050825,
+      "impact_confidence": 0.6888600941747427,
+      "exploitability_impact": 0.32928010169416666,
+      "remediation_effort": 1.0037309234030545,
+      "fix_urgency": "this_sprint",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.16164979338645935,
+          "1": 0.7043181657791138,
+          "2": 0.11857394129037857,
+          "3": 0.01545808557420969
+        },
+        "remediation_effort": {
+          "0": 0.0307767391204834,
+          "1": 0.9387360215187073,
+          "2": 0.026466814801096916,
+          "3": 0.004020424094051123
+        },
+        "fix_urgency": {
+          "block_release": 0.15161916613578796,
+          "this_sprint": 0.5557307600975037,
+          "backlog": 0.21495835483074188,
+          "wont_fix_review": 0.0776916965842247
+        }
+      },
       "needs_human_review": false,
-      "composite_risk_score": 71
+      "composite_risk_score": 70
     },
     {
-      "title": "Typed getter hides a mismatched value",
-      "category": "contract_drift",
-      "severity": "low",
+      "title": "Binding into a nil map panics in setFormMap",
+      "category": "reliability",
+      "severity": "medium",
+      "file_path": "binding/form_mapping.go",
+      "start_line": 572,
+      "end_line": 578,
+      "verbatim_excerpt": "\tptrMap, ok := ptr.(map[string]string)\n\tif !ok {\n\t\treturn ErrConvertToMapString\n\t}\n\tfor k, v := range form {\n\t\tptrMap[k] = v[len(v)-1] // pick last\n\t}",
+      "related_files": [
+        "binding/form_mapping_test.go"
+      ],
+      "description": "mapFormByTag (lines 46-60) treats a typed nil map as non-nil because the interface holds a type, so ptr becomes the nil map and setFormMap writes into it without allocating. The same loop also indexes v[len(v)-1], which panics when a form value slice is empty.",
+      "attack_or_failure_scenario": "A handler does `var filters map[string]string; c.ShouldBindQuery(&filters)` with any query parameters. The request panics with \"assignment to entry in nil map\" instead of populating the map, turning an ordinary request into a 500 (or a crash without Recovery).",
+      "fix_guidance": "Allocate the map when nil (reflect.MakeMap) before copying, and guard against empty value slices.",
+      "cwe_or_tag": "CWE-248",
+      "id": "RX-04",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 0,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "binding/form_mapping.go": {
+          "start": 512,
+          "code": "\tt, err := time.ParseInLocation(timeFormat, val, l)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tvalue.Set(reflect.ValueOf(t))\n\treturn nil\n}\n\nfunc setArray(vals []string, value reflect.Value, field reflect.StructField, opt setOptions) error {\n\tfor i, s := range vals {\n\t\terr := setWithProperType(s, value.Index(i), field, opt)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n\treturn nil\n}\n\nfunc setSlice(vals []string, value reflect.Value, field reflect.StructField, opt setOptions) error {\n\tslice := reflect.MakeSlice(value.Type(), len(vals), len(vals))\n\terr := setArray(vals, slice, field, opt)\n\tif err != nil {\n\t\treturn err\n\t}\n\tvalue.Set(slice)\n\treturn nil\n}\n\nfunc setTimeDuration(val string, value reflect.Value) error {\n\tif val == \"\" {\n\t\tval = \"0\"\n\t}\n\n\td, err := time.ParseDuration(val)\n\tif err != nil {\n\t\treturn err\n\t}\n\tvalue.Set(reflect.ValueOf(d))\n\treturn nil\n}\n\nfunc head(str, sep string) (head, tail string) {\n\thead, tail, _ = strings.Cut(str, sep)\n\treturn head, tail\n}\n\nfunc setFormMap(ptr any, form map[string][]string) error {\n\tel := reflect.TypeOf(ptr).Elem()\n\n\tif el.Kind() == reflect.Slice {\n\t\tptrMap, ok := ptr.(map[string][]string)\n\t\tif !ok {\n\t\t\treturn ErrConvertMapStringSlice\n\t\t}\n\t\tmaps.Copy(ptrMap, form)\n\n\t\treturn nil\n\t}\n\n\tptrMap, ok := ptr.(map[string]string)\n\tif !ok {\n\t\treturn ErrConvertToMapString\n\t}\n\tfor k, v := range form {\n\t\tptrMap[k] = v[len(v)-1] // pick last\n\t}\n\n\treturn nil\n}"
+        },
+        "binding/form_mapping_test.go": {
+          "start": 1,
+          "code": "// Copyright 2019 Gin Core Team. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage binding\n\nimport (\n\t\"encoding\"\n\t\"encoding/hex\"\n\t\"errors\"\n\t\"mime/multipart\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n)\n\nfunc TestMappingBaseTypes(t *testing.T) {\n\tintPtr := func(i int) *int {\n\t\treturn &i\n\t}\n\tfor _, tt := range []struct {\n\t\tname   string\n\t\tvalue  any\n\t\tform   string\n\t\texpect any\n\t}{\n\t\t{\"base type\", struct{ F int }{}, \"9\", int(9)},\n\t\t{\"base type\", struct{ F int8 }{}, \"9\", int8(9)},\n\t\t{\"base type\", struct{ F int16 }{}, \"9\", int16(9)},\n\t\t{\"base type\", struct{ F int32 }{}, \"9\", int32(9)},\n\t\t{\"base type\", struct{ F int64 }{}, \"9\", int64(9)},\n\t\t{\"base type\", struct{ F uint }{}, \"9\", uint(9)},\n\t\t{\"base type\", struct{ F uint8 }{}, \"9\", uint8(9)},\n\t\t{\"base type\", struct{ F uint16 }{}, \"9\", uint16(9)},\n\t\t{\"base type\", struct{ F uint32 }{}, \"9\", uint32(9)},\n\t\t{\"base type\", struct{ F uint64 }{}, \"9\", uint64(9)},\n\t\t{\"base type\", struct{ F bool }{}, \"True\", true},\n\t\t{\"base type\", struct{ F float32 }{}, \"9.1\", float32(9.1)},\n\t\t{\"base type\", struct{ F float64 }{}, \"9.1\", float64(9.1)},\n\t\t{\"base type\", struct{ F string }{}, \"test\", string(\"test\")},\n\t\t{\"base type\", struct{ F *int }{}, \"9\", intPtr(9)},\n\n\t\t// zero values\n\t\t{\"zero value\", struct{ F int }{}, \"\", int(0)},\n\t\t{\"zero value\", struct{ F uint }{}, \"\", uint(0)},\n\t\t{\"zero value\", struct{ F bool }{}, \"\", false},\n\t\t{\"zero value\", struct{ F float32 }{}, \"\", float32(0)},\n\t\t{\"file value\", struct{ F *multipart.FileHeader }{}, \"\", &multipart.FileHeader{}},\n\t} {\n\t\ttp := reflect.TypeOf(tt.value)\n\t\ttestName := tt.name + \":\" + tp.Field(0).Type.String()\n\n\t\tval := reflect.New(reflect.TypeOf(tt.value))\n\t\tval.Elem().Set(reflect.ValueOf(tt.value))\n\n\t\tfield := val.Elem().Type().Field(0)"
+        }
+      },
+      "is_real_bug": 0.9319779872894287,
+      "false_positive_risk": 0.34338924288749695,
+      "impact_score": 1.0497724935412407,
+      "impact_confidence": 0.5444485545158386,
+      "exploitability_impact": 0.3499241645137469,
+      "remediation_effort": 1.0070297894999385,
+      "fix_urgency": "this_sprint",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.20288948714733124,
+          "1": 0.5824848413467407,
+          "2": 0.17658942937850952,
+          "3": 0.03803626447916031
+        },
+        "remediation_effort": {
+          "0": 0.0568387508392334,
+          "1": 0.8932159543037415,
+          "2": 0.03602232038974762,
+          "3": 0.013923064805567265
+        },
+        "fix_urgency": {
+          "block_release": 0.20171919465065002,
+          "this_sprint": 0.5142446160316467,
+          "backlog": 0.14765538275241852,
+          "wont_fix_review": 0.13638073205947876
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 60
+    },
+    {
+      "title": "HandleContext discards context state through reset()",
+      "category": "logic",
+      "severity": "medium",
+      "file_path": "gin.go",
+      "start_line": 786,
+      "end_line": 794,
+      "verbatim_excerpt": "func (engine *Engine) HandleContext(c *Context) {\n\toldIndexValue := c.index\n\toldHandlers := c.handlers\n\tc.reset()\n\tengine.handleHTTPRequest(c)\n\n\tc.index = oldIndexValue\n\tc.handlers = oldHandlers\n}",
+      "related_files": [
+        "context.go",
+        "gin_test.go"
+      ],
+      "description": "Only index and handlers are saved and restored. reset() (context.go lines 103-118) also clears Keys, Errors, Accepted, queryCache, formCache and sameSite, and overwrites c.Writer with &c.writermem, so any writer wrapper installed by middleware is dropped on re-entry.",
+      "attack_or_failure_scenario": "An auth middleware stores the user in c.Keys and another wraps c.Writer; a handler redirects internally with `c.Request.URL.Path = \"/v2\"; r.HandleContext(c)`. The re-entered handler no longer sees the user (MustGet(AuthUserKey) panics) and its response bypasses the wrapped writer.",
+      "fix_guidance": "Save and restore the full mutable context state, or add a dedicated routing-only reset instead of reusing the pool reset path.",
+      "cwe_or_tag": "CWE-670",
+      "id": "RX-05",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "gin.go": {
+          "start": 726,
+          "code": "// It is a shortcut for http3.ListenAndServeQUIC(addr, certFile, keyFile, router)\n// Note: this method will block the calling goroutine indefinitely unless an error happens.\nfunc (engine *Engine) RunQUIC(addr, certFile, keyFile string) (err error) {\n\tdebugPrint(\"Listening and serving QUIC on %s\\n\", addr)\n\tdefer func() { debugPrintError(err) }()\n\n\tif engine.isUnsafeTrustedProxies() {\n\t\tdebugPrint(\n\t\t\t\"[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.\\n\" +\n\t\t\t\t\"Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.\",\n\t\t)\n\t}\n\n\terr = http3.ListenAndServeQUIC(addr, certFile, keyFile, engine.Handler())\n\treturn err\n}\n\n// RunListener attaches the router to a http.Server and starts listening and serving HTTP requests\n// through the specified net.Listener\nfunc (engine *Engine) RunListener(listener net.Listener) (err error) {\n\tdebugPrint(\n\t\t\"Listening and serving HTTP on listener what's bind with address@%s\",\n\t\tlistener.Addr(),\n\t)\n\tdefer func() { debugPrintError(err) }()\n\n\tif engine.isUnsafeTrustedProxies() {\n\t\tdebugPrint(\n\t\t\t\"[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.\\n\" +\n\t\t\t\t\"Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.\",\n\t\t)\n\t}\n\n\tserver := &http.Server{ // #nosec G112\n\t\tHandler:           engine.Handler(),\n\t\tReadHeaderTimeout: engine.getReadHeaderTimeout(),\n\t}\n\terr = server.Serve(listener)\n\treturn err\n}\n\n// ServeHTTP conforms to the http.Handler interface.\nfunc (engine *Engine) ServeHTTP(w http.ResponseWriter, req *http.Request) {\n\tengine.routeTreesUpdated.Do(func() {\n\t\tengine.updateRouteTrees()\n\t})\n\n\tc := engine.pool.Get().(*Context)\n\tc.writermem.reset(w)\n\tc.Request = req\n\tc.reset()\n\n\tengine.handleHTTPRequest(c)\n\n\tengine.pool.Put(c)\n}\n\n// HandleContext re-enters a context that has been rewritten.\n// This can be done by setting c.Request.URL.Path to your new target.\n// Disclaimer: You can loop yourself to deal with this, use wisely.\nfunc (engine *Engine) HandleContext(c *Context) {\n\toldIndexValue := c.index\n\toldHandlers := c.handlers\n\tc.reset()\n\tengine.handleHTTPRequest(c)\n\n\tc.index = oldIndexValue\n\tc.handlers = oldHandlers\n}\n\nfunc (engine *Engine) handleHTTPRequest(c *Context) {\n\thttpMethod := c.Request.Method\n\trPath := c.Request.URL.Path\n\tunescape := false\n\n\tif engine.UseEscapedPath {\n\t\trPath = c.Request.URL.EscapedPath()\n\t\tunescape = engine.UnescapePathValues\n\t} else if engine.UseRawPath && len(c.Request.URL.RawPath) > 0 {\n\t\trPath = c.Request.URL.RawPath\n\t\tunescape = engine.UnescapePathValues\n\t}\n\n\tif engine.RemoveExtraSlash {\n\t\trPath = cleanPath(rPath)\n\t}\n\n\t// Find root of the tree for the given HTTP method\n\tt := engine.trees\n\tfor i, tl := 0, len(t); i < tl; i++ {\n\t\tif t[i].method != httpMethod {\n\t\t\tcontinue\n\t\t}\n\t\troot := t[i].root\n\t\t// Find route in tree\n\t\tvalue := root.getValue(rPath, c.params, c.skippedNodes, unescape)\n\t\tif value.params != nil {\n\t\t\tc.Params = *value.params\n\t\t}\n\t\tif value.handlers != nil {\n\t\t\tc.handlers = value.handlers\n\t\t\tc.fullPath = value.fullPath\n\t\t\tc.Next()\n\t\t\tc.writermem.WriteHeaderNow()\n\t\t\treturn\n\t\t}\n\t\tif httpMethod != http.MethodConnect && rPath != \"/\" {\n\t\t\tif value.tsr && engine.RedirectTrailingSlash {\n\t\t\t\tredirectTrailingSlash(c)\n\t\t\t\treturn\n\t\t\t}\n\t\t\tif engine.RedirectFixedPath && redirectFixedPath(c, root, engine.RedirectFixedPath) {\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t\tbreak\n\t}\n\n\tif engine.HandleMethodNotAllowed && len(t) > 0 {\n\t\t// According to RFC 7231 section 6.5.5, MUST generate an Allow header field in response\n\t\t// containing a list of the target resource's currently supported methods.\n\t\tallowed := make([]string, 0, len(t)-1)\n\t\tfor _, tree := range engine.trees {\n\t\t\tif tree.method == httpMethod {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tif value := tree.root.getValue(\n\t\t\t\trPath,\n\t\t\t\tnil,"
+        },
+        "context.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"log\"\n\t\"maps\"\n\t\"math\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/render\"\n)\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = binding.MIMEJSON\n\tMIMEHTML              = binding.MIMEHTML\n\tMIMEXML               = binding.MIMEXML\n\tMIMEXML2              = binding.MIMEXML2\n\tMIMEPlain             = binding.MIMEPlain\n\tMIMEPOSTForm          = binding.MIMEPOSTForm\n\tMIMEMultipartPOSTForm = binding.MIMEMultipartPOSTForm\n\tMIMEYAML              = binding.MIMEYAML\n\tMIMEYAML2             = binding.MIMEYAML2\n\tMIMETOML              = binding.MIMETOML\n\tMIMEPROTOBUF          = binding.MIMEPROTOBUF\n\tMIMEBSON              = binding.MIMEBSON\n)\n\n// BodyBytesKey indicates a default body bytes key.\nconst BodyBytesKey = \"_gin-gonic/gin/bodybyteskey\"\n\n// ContextKey is the key that a Context returns itself for.\nconst ContextKey = \"_gin-gonic/gin/contextkey\"\n\ntype ContextKeyType int\n\nconst ContextRequestKey ContextKeyType = 0\n\n// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {"
+        },
+        "gin_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync/atomic\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"golang.org/x/net/http2\"\n)\n\nfunc formatAsDate(t time.Time) string {\n\tyear, month, day := t.Date()\n\treturn fmt.Sprintf(\"%d/%02d/%02d\", year, month, day)\n}\n\nfunc setupHTMLFiles(\n\tt *testing.T,\n\tmode string,\n\ttls bool,\n\tloadMethod func(*Engine),\n) *httptest.Server {\n\tSetMode(mode)\n\tdefer SetMode(TestMode)\n\n\tvar router *Engine\n\tcaptureOutput(t, func() {\n\t\trouter = New()\n\t\trouter.Delims(\"{[{\", \"}]}\")\n\t\trouter.SetFuncMap(template.FuncMap{\n\t\t\t\"formatAsDate\": formatAsDate,\n\t\t})\n\t\tloadMethod(router)\n\t\trouter.GET(\"/test\", func(c *Context) {\n\t\t\tc.HTML(http.StatusOK, \"hello.tmpl\", map[string]string{\"name\": \"world\"})\n\t\t})\n\t\trouter.GET(\"/raw\", func(c *Context) {\n\t\t\tc.HTML(http.StatusOK, \"raw.tmpl\", map[string]any{\n\t\t\t\t\"now\": time.Date(2017, 0o7, 0o1, 0, 0, 0, 0, time.UTC),\n\t\t\t})\n\t\t})\n\t})\n\n\tvar ts *httptest.Server\n"
+        }
+      },
+      "is_real_bug": 0.8629465103149414,
+      "false_positive_risk": 0.5998152494430542,
+      "impact_score": 1.0032311752438545,
+      "impact_confidence": 0.4756956547498703,
+      "exploitability_impact": 0.3344103917479515,
+      "remediation_effort": 1.5157684683799744,
+      "fix_urgency": "wont_fix_review",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.2605365812778473,
+          "1": 0.5758045315742493,
+          "2": 0.06354999542236328,
+          "3": 0.10010888427495956
+        },
+        "remediation_effort": {
+          "0": 0.13642627000808716,
+          "1": 0.414625883102417,
+          "2": 0.24570104479789734,
+          "3": 0.2032468318939209
+        },
+        "fix_urgency": {
+          "block_release": 0.013500605709850788,
+          "this_sprint": 0.1384553164243698,
+          "backlog": 0.2154928296804428,
+          "wont_fix_review": 0.6325513124465942
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 57
+    },
+    {
+      "title": "ClientIP can return the literal string \"<nil>\" for unix-socket listeners",
+      "category": "reliability",
+      "severity": "medium",
       "file_path": "context.go",
-      "start_line": 314,
-      "end_line": 314,
-      "verbatim_excerpt": "\t\tres, _ = val.(T)",
+      "start_line": 1026,
+      "end_line": 1042,
+      "verbatim_excerpt": "\t// If gin is listening a unix socket, always trust it.\n\tlocalAddr, ok := c.Request.Context().Value(http.LocalAddrContextKey).(net.Addr)\n\tif ok && strings.HasPrefix(localAddr.Network(), \"unix\") {\n\t\ttrusted = true\n\t}\n\n\t// Fallback\n\tif !trusted {\n\t\t// It also checks if the remoteIP is a trusted proxy or not.\n\t\t// In order to perform this validation, it will see if the IP is contained within at least one of the CIDR blocks\n\t\t// defined by Engine.SetTrustedProxies()\n\t\tremoteIP = net.ParseIP(c.RemoteIP())\n\t\tif remoteIP == nil {\n\t\t\treturn \"\"\n\t\t}\n\t\ttrusted = c.engine.isTrustedProxy(remoteIP)\n\t}",
       "related_files": [
         "context_test.go"
       ],
-      "description": "A failed type assertion returns the zero value. Callers can confuse a missing value with a legitimate zero.",
-      "attack_or_failure_scenario": "A failed type assertion returns the zero value. Callers can confuse a missing value with a legitimate zero.",
-      "fix_guidance": "Document this behavior and use Get with a checked assertion where the distinction matters.",
-      "cwe_or_tag": "contract_drift",
+      "description": "When the request arrives over a unix socket, trusted is set to true and remoteIP is left nil because the parsing branch is skipped. If no RemoteIPHeaders value validates, line 1053 returns remoteIP.String(), and net.IP(nil).String() is \"<nil>\". The unix-socket test in context_test.go always supplies a valid X-Forwarded-For, so this tail case is unexercised.",
+      "attack_or_failure_scenario": "Gin listens on a unix socket behind a local reverse proxy that does not set X-Forwarded-For. c.ClientIP() returns \"<nil>\", which is written into access logs and used as a rate-limit key, collapsing all clients into one bucket.",
+      "fix_guidance": "Guard the final return against a nil IP (or populate remoteIP from c.RemoteIP() in the unix branch) and add a test for a unix listener without forwarded headers.",
+      "cwe_or_tag": "CWE-394",
       "id": "RX-03",
       "detected_by": [
         "architecture_drift"
       ],
       "agreement_count": 1,
-      "fix_diff": "--- a/context.go\n+++ b/context.go\n@@ -311,7 +311,7 @@\n \n func getTyped[T any](c *Context, key any) (res T) {\n \tif val, ok := c.Get(key); ok && val != nil {\n-\t\tres, _ = val.(T)\n+\t\tres, _ = val.(T) // A type mismatch returns the zero value of T.\n \t}\n \treturn res\n }\n",
-      "cross_file_hop_count": 1,
+      "fix_diff": "--- a/context.go\n+++ b/context.go\n@@ -1044,10 +1044,13 @@\n \tif trusted && c.engine.ForwardedByClientIP && c.engine.RemoteIPHeaders != nil {\n \t\tfor _, headerName := range c.engine.RemoteIPHeaders {\n \t\t\theaderValue := strings.Join(c.Request.Header.Values(headerName), \",\")\n \t\t\tip, valid := c.engine.validateHeader(headerValue)\n \t\t\tif valid {\n \t\t\t\treturn ip\n \t\t\t}\n \t\t}\n \t}\n+\tif remoteIP == nil {\n+\t\treturn \"\"\n+\t}\n \treturn remoteIP.String()\n",
+      "cross_file_hop_count": 0,
       "evidence_verified": true,
       "match": "Exact",
       "sources": {
         "context.go": {
-          "start": 254,
-          "code": "/************************************/\n\n// Error attaches an error to the current context. The error is pushed to a list of errors.\n// It's a good idea to call Error for each error that occurred during the resolution of a request.\n// A middleware can be used to collect all the errors and push them to a database together,\n// print a log, or append it in the HTTP response.\n// Error will panic if err is nil.\nfunc (c *Context) Error(err error) *Error {\n\tif err == nil {\n\t\tpanic(\"err is nil\")\n\t}\n\n\tvar parsedError *Error\n\tok := errors.As(err, &parsedError)\n\tif !ok {\n\t\tparsedError = &Error{\n\t\t\tErr:  err,\n\t\t\tType: ErrorTypePrivate,\n\t\t}\n\t}\n\n\tc.Errors = append(c.Errors, parsedError)\n\treturn parsedError\n}\n\n/************************************/\n/******** METADATA MANAGEMENT********/\n/************************************/\n\n// Set is used to store a new key/value pair exclusively for this context.\n// It also lazy initializes c.Keys if it was not used previously.\nfunc (c *Context) Set(key, value any) {\n\tc.mu.Lock()\n\tdefer c.mu.Unlock()\n\tif c.Keys == nil {\n\t\tc.Keys = make(map[any]any)\n\t}\n\n\tc.Keys[key] = value\n}\n\n// Get returns the value for the given key, ie: (value, true).\n// If the value does not exist it returns (nil, false)\nfunc (c *Context) Get(key any) (value any, exists bool) {\n\tc.mu.RLock()\n\tdefer c.mu.RUnlock()\n\tvalue, exists = c.Keys[key]\n\treturn value, exists\n}\n\n// MustGet returns the value for the given key if it exists, otherwise it panics.\nfunc (c *Context) MustGet(key any) any {\n\tif value, exists := c.Get(key); exists {\n\t\treturn value\n\t}\n\tpanic(fmt.Sprintf(\"key %v does not exist\", key))\n}\n\nfunc getTyped[T any](c *Context, key any) (res T) {\n\tif val, ok := c.Get(key); ok && val != nil {\n\t\tres, _ = val.(T)\n\t}\n\treturn res\n}\n\n// GetString returns the value associated with the key as a string.\nfunc (c *Context) GetString(key any) string {\n\treturn getTyped[string](c, key)\n}\n\n// GetBool returns the value associated with the key as a boolean.\nfunc (c *Context) GetBool(key any) bool {\n\treturn getTyped[bool](c, key)\n}\n\n// GetInt returns the value associated with the key as an integer.\nfunc (c *Context) GetInt(key any) int {\n\treturn getTyped[int](c, key)\n}\n\n// GetInt8 returns the value associated with the key as an integer 8.\nfunc (c *Context) GetInt8(key any) int8 {\n\treturn getTyped[int8](c, key)\n}\n\n// GetInt16 returns the value associated with the key as an integer 16.\nfunc (c *Context) GetInt16(key any) int16 {\n\treturn getTyped[int16](c, key)\n}\n\n// GetInt32 returns the value associated with the key as an integer 32.\nfunc (c *Context) GetInt32(key any) int32 {\n\treturn getTyped[int32](c, key)\n}\n\n// GetInt64 returns the value associated with the key as an integer 64.\nfunc (c *Context) GetInt64(key any) int64 {\n\treturn getTyped[int64](c, key)\n}\n\n// GetUint returns the value associated with the key as an unsigned integer.\nfunc (c *Context) GetUint(key any) uint {\n\treturn getTyped[uint](c, key)\n}\n\n// GetUint8 returns the value associated with the key as an unsigned integer 8.\nfunc (c *Context) GetUint8(key any) uint8 {\n\treturn getTyped[uint8](c, key)\n}\n\n// GetUint16 returns the value associated with the key as an unsigned integer 16.\nfunc (c *Context) GetUint16(key any) uint16 {\n\treturn getTyped[uint16](c, key)\n}\n\n// GetUint32 returns the value associated with the key as an unsigned integer 32.\nfunc (c *Context) GetUint32(key any) uint32 {\n\treturn getTyped[uint32](c, key)\n}\n\n// GetUint64 returns the value associated with the key as an unsigned integer 64."
+          "start": 966,
+          "code": "\t\t\treturn err\n\t\t}\n\t\tc.Set(BodyBytesKey, body)\n\t}\n\treturn bb.BindBody(body, obj)\n}\n\n// ShouldBindBodyWithJSON is a shortcut for c.ShouldBindBodyWith(obj, binding.JSON).\nfunc (c *Context) ShouldBindBodyWithJSON(obj any) error {\n\treturn c.ShouldBindBodyWith(obj, binding.JSON)\n}\n\n// ShouldBindBodyWithXML is a shortcut for c.ShouldBindBodyWith(obj, binding.XML).\nfunc (c *Context) ShouldBindBodyWithXML(obj any) error {\n\treturn c.ShouldBindBodyWith(obj, binding.XML)\n}\n\n// ShouldBindBodyWithYAML is a shortcut for c.ShouldBindBodyWith(obj, binding.YAML).\nfunc (c *Context) ShouldBindBodyWithYAML(obj any) error {\n\treturn c.ShouldBindBodyWith(obj, binding.YAML)\n}\n\n// ShouldBindBodyWithTOML is a shortcut for c.ShouldBindBodyWith(obj, binding.TOML).\nfunc (c *Context) ShouldBindBodyWithTOML(obj any) error {\n\treturn c.ShouldBindBodyWith(obj, binding.TOML)\n}\n\n// ShouldBindBodyWithPlain is a shortcut for c.ShouldBindBodyWith(obj, binding.Plain).\nfunc (c *Context) ShouldBindBodyWithPlain(obj any) error {\n\treturn c.ShouldBindBodyWith(obj, binding.Plain)\n}\n\n// ClientIP implements one best effort algorithm to return the real client IP.\n// It calls c.RemoteIP() under the hood, to check if the remote IP is a trusted proxy or not.\n// If it is it will then try to parse the headers defined in Engine.RemoteIPHeaders (defaulting to [X-Forwarded-For, X-Real-IP]).\n// If the headers are not syntactically valid OR the remote IP does not correspond to a trusted proxy,\n// the remote IP (coming from Request.RemoteAddr) is returned.\nfunc (c *Context) ClientIP() string {\n\t// Check if we're running on a trusted platform, continue running backwards if error\n\tif c.engine.TrustedPlatform != \"\" {\n\t\t// Developers can define their own header of Trusted Platform or use predefined constants\n\t\tif addr := c.requestHeader(c.engine.TrustedPlatform); addr != \"\" {\n\t\t\treturn addr\n\t\t}\n\t}\n\n\t// Legacy \"AppEngine\" flag\n\tif c.engine.AppEngine {\n\t\tlog.Println(\n\t\t\t`The AppEngine flag is going to be deprecated. Please check issues #2723 and #2739 and use 'TrustedPlatform: gin.PlatformGoogleAppEngine' instead.`,\n\t\t)\n\t\tif addr := c.requestHeader(\"X-Appengine-Remote-Addr\"); addr != \"\" {\n\t\t\treturn addr\n\t\t}\n\t}\n\n\tvar (\n\t\ttrusted  bool\n\t\tremoteIP net.IP\n\t)\n\t// If gin is listening a unix socket, always trust it.\n\tlocalAddr, ok := c.Request.Context().Value(http.LocalAddrContextKey).(net.Addr)\n\tif ok && strings.HasPrefix(localAddr.Network(), \"unix\") {\n\t\ttrusted = true\n\t}\n\n\t// Fallback\n\tif !trusted {\n\t\t// It also checks if the remoteIP is a trusted proxy or not.\n\t\t// In order to perform this validation, it will see if the IP is contained within at least one of the CIDR blocks\n\t\t// defined by Engine.SetTrustedProxies()\n\t\tremoteIP = net.ParseIP(c.RemoteIP())\n\t\tif remoteIP == nil {\n\t\t\treturn \"\"\n\t\t}\n\t\ttrusted = c.engine.isTrustedProxy(remoteIP)\n\t}\n\n\tif trusted && c.engine.ForwardedByClientIP && c.engine.RemoteIPHeaders != nil {\n\t\tfor _, headerName := range c.engine.RemoteIPHeaders {\n\t\t\theaderValue := strings.Join(c.Request.Header.Values(headerName), \",\")\n\t\t\tip, valid := c.engine.validateHeader(headerValue)\n\t\t\tif valid {\n\t\t\t\treturn ip\n\t\t\t}\n\t\t}\n\t}\n\treturn remoteIP.String()\n}\n\n// RemoteIP parses the IP from Request.RemoteAddr, normalizes and returns the IP (without the port).\nfunc (c *Context) RemoteIP() string {\n\tip, _, err := net.SplitHostPort(strings.TrimSpace(c.Request.RemoteAddr))\n\tif err != nil {\n\t\treturn \"\"\n\t}\n\treturn ip\n}\n\n// ContentType returns the Content-Type header of the request.\nfunc (c *Context) ContentType() string {\n\treturn filterFlags(c.requestHeader(\"Content-Type\"))\n}\n\n// IsWebsocket returns true if the request headers indicate that a websocket\n// handshake is being initiated by the client.\nfunc (c *Context) IsWebsocket() bool {\n\tif strings.Contains(strings.ToLower(c.requestHeader(\"Connection\")), \"upgrade\") &&\n\t\tstrings.EqualFold(c.requestHeader(\"Upgrade\"), \"websocket\") {\n\t\treturn true\n\t}\n\treturn false\n}\n\n// Scheme returns the HTTP scheme of the request (\"http\" or \"https\").\n// When running behind reverse proxies or load balancers `Request.URL.Scheme` is usually empty.\n// the original scheme is commonly forwarded via headers such as X-Forwarded-Proto.\n// Reference:\n// https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-Proto\nfunc (c *Context) Scheme() string {\n\tif c.Request.TLS != nil {\n\t\treturn \"https\"\n\t}\n\tif scheme := c.requestHeader(\"X-Forwarded-Proto\"); scheme != \"\" {\n\t\treturn scheme\n\t}\n\tif scheme := c.requestHeader(\"X-Forwarded-Protocol\"); scheme != \"\" {\n\t\treturn scheme\n\t}\n\tif ssl := c.requestHeader(\"X-Forwarded-Ssl\"); ssl == \"on\" {\n\t\treturn \"https\"\n\t}\n\tif scheme := c.requestHeader(\"X-Url-Scheme\"); scheme != \"\" {\n\t\treturn scheme\n\t}\n\tif scheme := c.Request.URL.Scheme; scheme != \"\" {\n\t\treturn scheme"
         },
         "context_test.go": {
           "start": 1,
           "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"io/fs\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/codec/json\"\n\ttestdata \"github.com/gin-gonic/gin/testdata/protoexample\"\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"go.mongodb.org/mongo-driver/v2/bson\"\n\t\"google.golang.org/protobuf/proto\"\n)\n\nvar _ context.Context = (*Context)(nil)\n\nvar errTestRender = errors.New(\"TestRender\")\n\n// Unit tests TODO\n// func (c *Context) File(filepath string) {\n// func (c *Context) Negotiate(code int, config Negotiate) {\n// BAD case: func (c *Context) Render(code int, render render.Render, obj ...any) {\n// test that information is not leaked when reusing Contexts (using the Pool)\n\nfunc createMultipartRequest() *http.Request {\n\tboundary := \"--testboundary\"\n\tbody := new(bytes.Buffer)\n\tmw := multipart.NewWriter(body)\n\tdefer mw.Close()\n\n\tmust(mw.SetBoundary(boundary))\n\tmust(mw.WriteField(\"foo\", \"bar\"))\n\tmust(mw.WriteField(\"bar\", \"10\"))\n\tmust(mw.WriteField(\"bar\", \"foo2\"))\n\tmust(mw.WriteField(\"array\", \"first\"))\n\tmust(mw.WriteField(\"array\", \"second\"))"
         }
       },
-      "is_real_bug": 0.54,
-      "false_positive_risk": 0.46,
-      "impact_score": 0.5,
-      "impact_confidence": 0.54,
-      "exploitability_impact": 0.16666666666666666,
-      "remediation_effort": 0.4,
+      "is_real_bug": 0.9775331616401672,
+      "false_positive_risk": 0.17031769454479218,
+      "impact_score": 0.6280763298273087,
+      "impact_confidence": 0.4408528544008732,
+      "exploitability_impact": 0.20935877660910288,
+      "remediation_effort": 0.9010694203898311,
       "fix_urgency": "backlog",
-      "probabilities": {},
+      "probabilities": {
+        "impact_score": {
+          "0": 0.46553534269332886,
+          "1": 0.47391700744628906,
+          "2": 0.02748323604464531,
+          "3": 0.033064283430576324
+        },
+        "remediation_effort": {
+          "0": 0.1262723207473755,
+          "1": 0.8550318479537964,
+          "2": 0.010049834847450256,
+          "3": 0.008645967580378056
+        },
+        "fix_urgency": {
+          "block_release": 0.09061555564403534,
+          "this_sprint": 0.26024308800697327,
+          "backlog": 0.40448907017707825,
+          "wont_fix_review": 0.24465231597423553
+        }
+      },
       "needs_human_review": true,
-      "composite_risk_score": 35
+      "composite_risk_score": 55
+    },
+    {
+      "title": "Release workflow runs unpinned GoReleaser version",
+      "category": "config_infra",
+      "severity": "low",
+      "file_path": ".github/workflows/goreleaser.yml",
+      "start_line": 27,
+      "end_line": 29,
+      "verbatim_excerpt": "          distribution: goreleaser\n          version: latest\n          args: release --clean",
+      "related_files": [
+        ".goreleaser.yaml"
+      ],
+      "description": "goreleaser-action is pinned, but the GoReleaser binary it downloads is `latest`, so the tool executed on every tag push is whatever was published most recently, under `contents: write` permission.",
+      "attack_or_failure_scenario": "A tag push runs an unreviewed GoReleaser release. A regression or a compromised upstream release can alter the changelog or release assets, and two runs of the same tag on different days can produce different artifacts.",
+      "fix_guidance": "Pin an exact GoReleaser version (e.g. `version: v2.x.y`) and let dependabot bump it after review. Optionally restrict the trigger to release tags instead of `\"*\"`.",
+      "cwe_or_tag": "unpinned-tool",
+      "id": "RX-12",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        ".github/workflows/goreleaser.yml": {
+          "start": 1,
+          "code": "name: Goreleaser\n\non:\n  push:\n    tags:\n      - \"*\"\n\npermissions:\n  contents: write\n\njobs:\n  goreleaser:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - name: Set up Go\n        uses: actions/setup-go@v7\n        with:\n          go-version: \"^1\"\n      - name: Run GoReleaser\n        uses: goreleaser/goreleaser-action@v7\n        with:\n          # either 'goreleaser' (default) or 'goreleaser-pro'\n          distribution: goreleaser\n          version: latest\n          args: release --clean\n        env:\n          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n\n      - name: Trigger Go module reindex (pkg.go.dev)\n        run: |\n          echo \"Triggering Go module reindex at proxy.golang.org\"\n          curl -sSf \"https://proxy.golang.org/github.com/${GITHUB_REPOSITORY,,}/@v/${GITHUB_REF_NAME}.info\""
+        },
+        ".goreleaser.yaml": {
+          "start": 1,
+          "code": "project_name: gin\n\nbuilds:\n  - # If true, skip the build.\n    # Useful for library projects.\n    # Default is false\n    skip: true\n\nchangelog:\n  # Set it to true if you wish to skip the changelog generation.\n  # This may result in an empty release notes on GitHub/GitLab/Gitea.\n  disable: false\n\n  # Changelog generation implementation to use.\n  #\n  # Valid options are:\n  # - `git`: uses `git log`;\n  # - `github`: uses the compare GitHub API, appending the author login to the changelog.\n  # - `gitlab`: uses the compare GitLab API, appending the author name and email to the changelog.\n  # - `github-native`: uses the GitHub release notes generation API, disables the groups feature.\n  #\n  # Defaults to `git`.\n  use: github\n\n  # Sorts the changelog by the commit's messages.\n  # Could either be asc, desc or empty\n  # Default is empty\n  sort: asc\n\n  # Group commits messages by given regex and title.\n  # Order value defines the order of the groups.\n  # Proving no regex means all commits will be grouped under the default group.\n  # Groups are disabled when using github-native, as it already groups things by itself.\n  #\n  # Default is no groups.\n  groups:\n    - title: Features\n      regexp: \"^.*feat[(\\\\w)]*:+.*$\"\n      order: 0\n    - title: \"Bug fixes\"\n      regexp: \"^.*fix[(\\\\w)]*:+.*$\"\n      order: 1\n    - title: \"Enhancements\"\n      regexp: \"^.*chore[(\\\\w)]*:+.*$\"\n      order: 2\n    - title: \"Refactor\"\n      regexp: \"^.*refactor[(\\\\w)]*:+.*$\"\n      order: 3\n    - title: \"Build process updates\"\n      regexp: ^.*?(build|ci)(\\(.+\\))??!?:.+$\n      order: 4\n    - title: \"Documentation updates\"\n      regexp: ^.*?docs?(\\(.+\\))??!?:.+$\n      order: 4\n    - title: Others\n      order: 999"
+        }
+      },
+      "is_real_bug": 0.9609999656677246,
+      "false_positive_risk": 0.22330152988433838,
+      "impact_score": 0.674158588051796,
+      "impact_confidence": 0.32584141194820404,
+      "exploitability_impact": 0.22471952935059866,
+      "remediation_effort": 0.11725105624645948,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.5787488222122192,
+          "1": 0.26935991644859314,
+          "2": 0.0508749894797802,
+          "3": 0.10101623088121414
+        },
+        "remediation_effort": {
+          "0": 0.9278883337974548,
+          "1": 0.04566550999879837,
+          "2": 0.007752778474241495,
+          "3": 0.018693329766392708
+        },
+        "fix_urgency": {
+          "block_release": 0.015174889005720615,
+          "this_sprint": 0.06429577618837357,
+          "backlog": 0.6742009520530701,
+          "wont_fix_review": 0.24632839858531952
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 55
+    },
+    {
+      "title": "Minimum Go version warning disagrees with go.mod, README and CI",
+      "category": "config_infra",
+      "severity": "low",
+      "file_path": "debug.go",
+      "start_line": 16,
+      "end_line": 16,
+      "verbatim_excerpt": "const ginSupportMinGoVer = 25",
+      "related_files": [
+        "go.mod",
+        "README.md",
+        ".github/workflows/gin.yml"
+      ],
+      "description": "debugPrintWARNINGDefault compares the runtime version against ginSupportMinGoVer and prints \"Now Gin requires Go 1.25+\" (debug.go:89), but go.mod declares `go 1.26.0`, README.md:46 states Go 1.26 or above, and the CI matrix only tests 1.26 and 1.27. The three sources have drifted apart and the 1.25 path is untested.",
+      "attack_or_failure_scenario": "A user on Go 1.25 is told Gin supports 1.25, keeps that toolchain, and then hits an opaque module/toolchain error at build time instead of the intended warning.",
+      "fix_guidance": "Bump the constant to 26 and update the message to \"Go 1.26+\" (together with the assertion in debug_test.go), or derive the value from go.mod at build time.",
+      "cwe_or_tag": "CWE-1053",
+      "id": "RX-11",
+      "detected_by": [
+        "security",
+        "architecture_drift"
+      ],
+      "agreement_count": 2,
+      "fix_diff": "",
+      "cross_file_hop_count": 3,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "debug.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"fmt\"\n\t\"html/template\"\n\t\"runtime\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync/atomic\"\n)\n\nconst ginSupportMinGoVer = 25\n\nvar runtimeVersion = runtime.Version()\n\n// IsDebugging returns true if the framework is running in debug mode.\n// Use SetMode(gin.ReleaseMode) to disable debug mode.\nfunc IsDebugging() bool {\n\treturn atomic.LoadInt32(&ginMode) == debugCode\n}\n\n// DebugPrintRouteFunc indicates debug log output format.\nvar DebugPrintRouteFunc func(httpMethod, absolutePath, handlerName string, nuHandlers int)\n\n// DebugPrintFunc indicates debug log output format.\nvar DebugPrintFunc func(format string, values ...any)\n\nfunc debugPrintRoute(httpMethod, absolutePath string, handlers HandlersChain) {\n\tif IsDebugging() {\n\t\tnuHandlers := len(handlers)\n\t\thandlerName := nameOfFunction(handlers.Last())\n\t\tif DebugPrintRouteFunc == nil {\n\t\t\tdebugPrint(\n\t\t\t\t\"%-6s %-25s --> %s (%d handlers)\\n\",\n\t\t\t\thttpMethod,\n\t\t\t\tabsolutePath,\n\t\t\t\thandlerName,\n\t\t\t\tnuHandlers,\n\t\t\t)\n\t\t} else {\n\t\t\tDebugPrintRouteFunc(httpMethod, absolutePath, handlerName, nuHandlers)\n\t\t}\n\t}\n}\n\nfunc debugPrintLoadTemplate(tmpl *template.Template) {\n\tif IsDebugging() {\n\t\tvar buf strings.Builder\n\t\tfor _, tmpl := range tmpl.Templates() {\n\t\t\tbuf.WriteString(\"\\t- \")\n\t\t\tbuf.WriteString(tmpl.Name())\n\t\t\tbuf.WriteString(\"\\n\")\n\t\t}\n\t\tdebugPrint(\"Loaded HTML Templates (%d): \\n%s\\n\", len(tmpl.Templates()), buf.String())\n\t}\n}\n\nfunc debugPrint(format string, values ...any) {\n\tif !IsDebugging() {\n\t\treturn\n\t}\n\n\tif DebugPrintFunc != nil {\n\t\tDebugPrintFunc(format, values...)\n\t\treturn\n\t}\n\n\tif !strings.HasSuffix(format, \"\\n\") {\n\t\tformat += \"\\n\"\n\t}\n\tfmt.Fprintf(DefaultWriter, \"[GIN-debug] \"+format, values...)\n}"
+        },
+        "go.mod": {
+          "start": 1,
+          "code": "module github.com/gin-gonic/gin\n\ngo 1.26.0\n\nrequire (\n\tgithub.com/bytedance/sonic v1.15.0\n\tgithub.com/gin-contrib/sse v1.1.0\n\tgithub.com/go-playground/validator/v10 v10.30.3\n\tgithub.com/goccy/go-json v0.10.6\n\tgithub.com/goccy/go-yaml v1.19.2\n\tgithub.com/json-iterator/go v1.1.12\n\tgithub.com/mattn/go-isatty v0.0.20\n\tgithub.com/modern-go/reflect2 v1.0.2\n\tgithub.com/pelletier/go-toml/v2 v2.2.4\n\tgithub.com/quic-go/quic-go v0.60.0\n\tgithub.com/stretchr/testify v1.12.1\n\tgithub.com/ugorji/go/codec v1.3.1\n\tgo.mongodb.org/mongo-driver/v2 v2.5.0\n\tgolang.org/x/net v0.62.0\n\tgoogle.golang.org/protobuf v1.36.11\n)\n\nrequire (\n\tgithub.com/bytedance/gopkg v0.1.3 // indirect\n\tgithub.com/bytedance/sonic/loader v0.5.0 // indirect\n\tgithub.com/cloudwego/base64x v0.1.6 // indirect\n\tgithub.com/gabriel-vasile/mimetype v1.4.13 // indirect\n\tgithub.com/go-playground/locales v0.14.1 // indirect\n\tgithub.com/go-playground/universal-translator v0.18.1 // indirect\n\tgithub.com/klauspost/cpuid/v2 v2.3.0 // indirect\n\tgithub.com/leodido/go-urn v1.4.0 // indirect\n\tgithub.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect\n\tgithub.com/quic-go/qpack v0.6.0 // indirect\n\tgithub.com/twitchyliquid64/golang-asm v0.15.1 // indirect\n\tgo.uber.org/mock v0.6.0 // indirect\n\tgo.yaml.in/yaml/v3 v3.0.5 // indirect\n\tgolang.org/x/arch v0.25.0 // indirect\n\tgolang.org/x/crypto v0.58.0 // indirect\n\tgolang.org/x/sys v0.49.0 // indirect\n\tgolang.org/x/text v0.43.0 // indirect\n)"
+        },
+        "README.md": {
+          "start": 1,
+          "code": "# Gin Web Framework\n\n<img align=\"right\" width=\"159px\" src=\"https://raw.githubusercontent.com/gin-gonic/logo/master/color.png\">\n\n[![Build Status](https://github.com/gin-gonic/gin/actions/workflows/gin.yml/badge.svg?branch=master)](https://github.com/gin-gonic/gin/actions/workflows/gin.yml)\n[![Trivy Security Scan](https://github.com/gin-gonic/gin/actions/workflows/trivy-scan.yml/badge.svg)](https://github.com/gin-gonic/gin/actions/workflows/trivy-scan.yml)\n[![codecov](https://codecov.io/gh/gin-gonic/gin/branch/master/graph/badge.svg)](https://codecov.io/gh/gin-gonic/gin)\n[![Go Reference](https://pkg.go.dev/badge/github.com/gin-gonic/gin?status.svg)](https://pkg.go.dev/github.com/gin-gonic/gin?tab=doc)\n[![Sourcegraph](https://sourcegraph.com/github.com/gin-gonic/gin/-/badge.svg)](https://sourcegraph.com/github.com/gin-gonic/gin?badge)\n[![Open Source Helpers](https://www.codetriage.com/gin-gonic/gin/badges/users.svg)](https://www.codetriage.com/gin-gonic/gin)\n[![Release](https://img.shields.io/github/release/gin-gonic/gin.svg?style=flat-square)](https://github.com/gin-gonic/gin/releases)\n\n## 📰 Gin 1.12.0 is now available!\n\nWe're excited to announce the release of **[Gin 1.12.0](https://gin-gonic.com/en/blog/news/gin-1-12-0-release-announcement/)**! This release brings new features, performance improvements, and important bug fixes. Check out the [release announcement](https://gin-gonic.com/en/blog/news/gin-1-12-0-release-announcement/) on our official blog for the full details.\n\n---\n\nGin is a high-performance HTTP web framework written in [Go](https://go.dev/). It provides a Martini-like API but with significantly better performance—up to 40 times faster—thanks to [httprouter](https://github.com/julienschmidt/httprouter). Gin is designed for building REST APIs, web applications, and microservices where speed and developer productivity are essential.\n\n**Why choose Gin?**\n\nGin combines the simplicity of Express.js-style routing with Go's performance characteristics, making it ideal for:\n\n- Building high-throughput REST APIs\n- Developing microservices that need to handle many concurrent requests\n- Creating web applications that require fast response times\n- Prototyping web services quickly with minimal boilerplate\n\n**Gin's key features:**\n\n- **Zero allocation router** - Extremely memory-efficient routing with no heap allocations\n- **High performance** - Benchmarks show superior speed compared to other Go web frameworks\n- **Middleware support** - Extensible middleware system for authentication, logging, CORS, etc.\n- **Crash-free** - Built-in recovery middleware prevents panics from crashing your server\n- **JSON validation** - Automatic request/response JSON binding and validation\n- **Route grouping** - Organize related routes and apply common middleware\n- **Error management** - Centralized error handling and logging\n- **Built-in rendering** - Support for JSON, XML, HTML templates, and more\n- **Extensible** - Large ecosystem of community middleware and plugins\n\n## Getting Started\n\n### Prerequisites\n\n- **Go version**: Gin requires [Go](https://go.dev/) version [1.26](https://go.dev/doc/devel/release#go1.26.0) or above\n- **Basic Go knowledge**: Familiarity with Go syntax and package management is helpful\n\n### Installation\n\nWith [Go's module support](https://go.dev/wiki/Modules#how-to-use-modules), simply import Gin in your code and Go will automatically fetch it during build:\n\n```go\nimport \"github.com/gin-gonic/gin\"\n```\n\n### Your First Gin Application\n\nHere's a complete example that demonstrates Gin's simplicity:\n\n```go"
+        },
+        ".github/workflows/gin.yml": {
+          "start": 1,
+          "code": "name: Run Tests\n\non:\n  push:\n    branches:\n      - master\n  pull_request:\n    branches:\n      - master\n\npermissions:\n  contents: read\n\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - name: Set up Go\n        uses: actions/setup-go@v7\n        with:\n          go-version: \"^1\"\n      - name: Setup golangci-lint\n        uses: golangci/golangci-lint-action@v9\n        with:\n          version: v2.15\n          args: --verbose\n  test:\n    needs: lint\n    permissions:\n      contents: read\n      id-token: write\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        go: [\"1.26\", \"1.27\"]\n        test-tags:\n          [\n            \"\",\n            \"-tags nomsgpack\",\n            '--ldflags=\"-checklinkname=0\" -tags sonic',\n            \"-tags go_json\",\n            \"-race\",\n          ]\n        include:\n          - os: ubuntu-latest\n            go-build: ~/.cache/go-build\n          - os: macos-latest\n            go-build: ~/Library/Caches/go-build\n    name: ${{ matrix.os }} @ Go ${{ matrix.go }} ${{ matrix.test-tags }}\n    runs-on: ${{ matrix.os }}\n    env:\n      GO111MODULE: on\n      TESTTAGS: ${{ matrix.test-tags }}\n      GOPROXY: https://proxy.golang.org\n    steps:\n      - name: Set up Go ${{ matrix.go }}\n        uses: actions/setup-go@v7"
+        }
+      },
+      "is_real_bug": 0.9454578757286072,
+      "false_positive_risk": 0.17176032066345215,
+      "impact_score": 0.2205891963094473,
+      "impact_confidence": 0.7794108036905527,
+      "exploitability_impact": 0.0735297321031491,
+      "remediation_effort": 0.5316490586847067,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8660570979118347,
+          "1": 0.08624022454023361,
+          "2": 0.008759102784097195,
+          "3": 0.038943588733673096
+        },
+        "remediation_effort": {
+          "0": 0.5774559378623962,
+          "1": 0.3355279862880707,
+          "2": 0.06492725014686584,
+          "3": 0.022088857367634773
+        },
+        "fix_urgency": {
+          "block_release": 0.008503357879817486,
+          "this_sprint": 0.03415384888648987,
+          "backlog": 0.8528319001197815,
+          "wont_fix_review": 0.10451093316078186
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 53
+    },
+    {
+      "title": "SaveUploadedFile drops the Close error and leaves partial files",
+      "category": "reliability",
+      "severity": "low",
+      "file_path": "context.go",
+      "start_line": 764,
+      "end_line": 771,
+      "verbatim_excerpt": "\tout, err := os.Create(dst)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer out.Close()\n\n\t_, err = io.Copy(out, src)\n\treturn err",
+      "related_files": [
+        "context_test.go"
+      ],
+      "description": "The destination file is closed by defer, so a write or flush error reported by Close is discarded and the function reports success. When io.Copy fails, the truncated file is left at dst with no cleanup.",
+      "attack_or_failure_scenario": "An upload exhausts the disk or hits a filesystem that reports delayed write errors at close. The handler receives nil, records a successful upload, and a corrupt partial file remains that later reads succeed on.",
+      "fix_guidance": "Close explicitly and propagate the error (and remove dst on failure) instead of deferring an unchecked Close.",
+      "cwe_or_tag": "CWE-703",
+      "id": "RX-10",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 0,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "context.go": {
+          "start": 704,
+          "code": "}\n\n// FormFile returns the first file for the provided form key.\nfunc (c *Context) FormFile(name string) (*multipart.FileHeader, error) {\n\tif c.Request.MultipartForm == nil {\n\t\tif err := c.Request.ParseMultipartForm(c.engine.MaxMultipartMemory); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t}\n\tf, fh, err := c.Request.FormFile(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tf.Close()\n\treturn fh, err\n}\n\n// MultipartForm is the parsed multipart form, including file uploads.\nfunc (c *Context) MultipartForm() (*multipart.Form, error) {\n\terr := c.Request.ParseMultipartForm(c.engine.MaxMultipartMemory)\n\treturn c.Request.MultipartForm, err\n}\n\n// SaveUploadedFile uploads the form file to specific dst.\n// An optional perm argument specifies the permission bits used when creating\n// the destination directory. If not provided, the default is 0750. The exact\n// permission is enforced only on the destination directory and only when it is\n// newly created by this call; pre-existing directories (e.g. /tmp) are not\n// modified.\nfunc (c *Context) SaveUploadedFile(\n\tfile *multipart.FileHeader,\n\tdst string,\n\tperm ...fs.FileMode,\n) error {\n\tsrc, err := file.Open()\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer src.Close()\n\n\tvar mode os.FileMode = 0o750\n\tif len(perm) > 0 {\n\t\tmode = perm[0]\n\t}\n\tdir := filepath.Dir(dst)\n\t// Record whether the destination directory exists before MkdirAll, so we\n\t// only chmod a directory we just created. Chmod'ing a pre-existing directory\n\t// the process does not own (e.g. /tmp) fails with \"operation not permitted\"\n\t// (#4622). A non-ErrNotExist stat error also skips chmod and lets MkdirAll\n\t// surface the underlying failure.\n\t_, statErr := os.Stat(dir)\n\tif err = os.MkdirAll(dir, mode); err != nil {\n\t\treturn err\n\t}\n\tif errors.Is(statErr, os.ErrNotExist) {\n\t\tif err = os.Chmod(dir, mode); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n\n\tout, err := os.Create(dst)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer out.Close()\n\n\t_, err = io.Copy(out, src)\n\treturn err\n}\n\n// Bind checks the Method and Content-Type to select a binding engine automatically,\n// Depending on the \"Content-Type\" header different bindings are used, for example:\n//\n//\t\"application/json\" --> JSON binding\n//\t\"application/xml\"  --> XML binding\n//\n// It parses the request's body based on the Content-Type (e.g., JSON or XML).\n// It decodes the payload into the struct specified as a pointer.\n// It writes a 400 error and sets Content-Type header \"text/plain\" in the response if input is not valid.\nfunc (c *Context) Bind(obj any) error {\n\tb := binding.Default(c.Request.Method, c.ContentType())\n\treturn c.MustBindWith(obj, b)\n}\n\n// BindJSON is a shortcut for c.MustBindWith(obj, binding.JSON).\nfunc (c *Context) BindJSON(obj any) error {\n\treturn c.MustBindWith(obj, binding.JSON)\n}\n\n// BindXML is a shortcut for c.MustBindWith(obj, binding.XML).\nfunc (c *Context) BindXML(obj any) error {\n\treturn c.MustBindWith(obj, binding.XML)\n}\n\n// BindQuery is a shortcut for c.MustBindWith(obj, binding.Query).\nfunc (c *Context) BindQuery(obj any) error {\n\treturn c.MustBindWith(obj, binding.Query)\n}\n\n// BindYAML is a shortcut for c.MustBindWith(obj, binding.YAML).\nfunc (c *Context) BindYAML(obj any) error {\n\treturn c.MustBindWith(obj, binding.YAML)\n}\n\n// BindTOML is a shortcut for c.MustBindWith(obj, binding.TOML).\nfunc (c *Context) BindTOML(obj any) error {\n\treturn c.MustBindWith(obj, binding.TOML)\n}\n\n// BindPlain is a shortcut for c.MustBindWith(obj, binding.Plain).\nfunc (c *Context) BindPlain(obj any) error {\n\treturn c.MustBindWith(obj, binding.Plain)\n}\n\n// BindHeader is a shortcut for c.MustBindWith(obj, binding.Header).\nfunc (c *Context) BindHeader(obj any) error {\n\treturn c.MustBindWith(obj, binding.Header)\n}\n\n// BindUri binds the passed struct pointer using binding.Uri.\n// It will abort the request with HTTP 400 if any error occurs.\nfunc (c *Context) BindUri(obj any) error {\n\tif err := c.ShouldBindUri(obj); err != nil {\n\t\t_ = c.AbortWithError(http.StatusBadRequest, err).SetType(ErrorTypeBind)\n\t\treturn err\n\t}\n\treturn nil\n}"
+        },
+        "context_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"io/fs\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/codec/json\"\n\ttestdata \"github.com/gin-gonic/gin/testdata/protoexample\"\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"go.mongodb.org/mongo-driver/v2/bson\"\n\t\"google.golang.org/protobuf/proto\"\n)\n\nvar _ context.Context = (*Context)(nil)\n\nvar errTestRender = errors.New(\"TestRender\")\n\n// Unit tests TODO\n// func (c *Context) File(filepath string) {\n// func (c *Context) Negotiate(code int, config Negotiate) {\n// BAD case: func (c *Context) Render(code int, render render.Render, obj ...any) {\n// test that information is not leaked when reusing Contexts (using the Pool)\n\nfunc createMultipartRequest() *http.Request {\n\tboundary := \"--testboundary\"\n\tbody := new(bytes.Buffer)\n\tmw := multipart.NewWriter(body)\n\tdefer mw.Close()\n\n\tmust(mw.SetBoundary(boundary))\n\tmust(mw.WriteField(\"foo\", \"bar\"))\n\tmust(mw.WriteField(\"bar\", \"10\"))\n\tmust(mw.WriteField(\"bar\", \"foo2\"))\n\tmust(mw.WriteField(\"array\", \"first\"))\n\tmust(mw.WriteField(\"array\", \"second\"))"
+        }
+      },
+      "is_real_bug": 0.9622376561164856,
+      "false_positive_risk": 0.16018135845661163,
+      "impact_score": 0.35324184596538544,
+      "impact_confidence": 0.6467581540346146,
+      "exploitability_impact": 0.11774728198846181,
+      "remediation_effort": 0.9543600417673588,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.7739257216453552,
+          "1": 0.15149225294589996,
+          "2": 0.02199653908610344,
+          "3": 0.052585504949092865
+        },
+        "remediation_effort": {
+          "0": 0.1227162778377533,
+          "1": 0.8320969343185425,
+          "2": 0.013297345489263535,
+          "3": 0.03188947215676308
+        },
+        "fix_urgency": {
+          "block_release": 0.0061108130030334,
+          "this_sprint": 0.034542281180620193,
+          "backlog": 0.7026711106300354,
+          "wont_fix_review": 0.25667575001716614
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 50
+    },
+    {
+      "title": "Reader.Render mutates the caller's Headers map",
+      "category": "concurrency",
+      "severity": "low",
+      "file_path": "render/reader.go",
+      "start_line": 24,
+      "end_line": 29,
+      "verbatim_excerpt": "\tif r.ContentLength >= 0 {\n\t\tif r.Headers == nil {\n\t\t\tr.Headers = map[string]string{} //nolint:revive // intentional: local copy consumed by writeHeaders below\n\t\t}\n\t\tr.Headers[\"Content-Length\"] = strconv.FormatInt(r.ContentLength, 10)\n\t}",
+      "related_files": [
+        "context.go"
+      ],
+      "description": "Reader has a value receiver, but Headers is a map, so the assignment writes into the map owned by the caller. The nolint comment claims a local copy, but no copy is made.",
+      "attack_or_failure_scenario": "A handler reuses a cached header map (or shares one Reader across goroutines) for many responses. Every Render injects Content-Length into the shared map, and concurrent renders can abort the process with a fatal \"concurrent map writes\".",
+      "fix_guidance": "Clone the map into a local variable before adding Content-Length, or compute the header set without mutating r.Headers.",
+      "cwe_or_tag": "CWE-362",
+      "id": "RX-06",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "render/reader.go": {
+          "start": 1,
+          "code": "// Copyright 2018 Gin Core Team. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage render\n\nimport (\n\t\"io\"\n\t\"net/http\"\n\t\"strconv\"\n)\n\n// Reader contains the IO reader and its length, and custom ContentType and other headers.\ntype Reader struct {\n\tContentType   string\n\tContentLength int64\n\tReader        io.Reader\n\tHeaders       map[string]string\n}\n\n// Render (Reader) writes data with custom ContentType and headers.\nfunc (r Reader) Render(w http.ResponseWriter) (err error) {\n\tr.WriteContentType(w)\n\tif r.ContentLength >= 0 {\n\t\tif r.Headers == nil {\n\t\t\tr.Headers = map[string]string{} //nolint:revive // intentional: local copy consumed by writeHeaders below\n\t\t}\n\t\tr.Headers[\"Content-Length\"] = strconv.FormatInt(r.ContentLength, 10)\n\t}\n\tr.writeHeaders(w)\n\t_, err = io.Copy(w, r.Reader)\n\treturn err\n}\n\n// WriteContentType (Reader) writes custom ContentType.\nfunc (r Reader) WriteContentType(w http.ResponseWriter) {\n\twriteContentType(w, []string{r.ContentType})\n}\n\n// writeHeaders writes headers from r.Headers into response.\nfunc (r Reader) writeHeaders(w http.ResponseWriter) {\n\theader := w.Header()\n\tfor k, v := range r.Headers {\n\t\tif header.Get(k) == \"\" {\n\t\t\theader.Set(k, v)\n\t\t}\n\t}\n}"
+        },
+        "context.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"log\"\n\t\"maps\"\n\t\"math\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/render\"\n)\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = binding.MIMEJSON\n\tMIMEHTML              = binding.MIMEHTML\n\tMIMEXML               = binding.MIMEXML\n\tMIMEXML2              = binding.MIMEXML2\n\tMIMEPlain             = binding.MIMEPlain\n\tMIMEPOSTForm          = binding.MIMEPOSTForm\n\tMIMEMultipartPOSTForm = binding.MIMEMultipartPOSTForm\n\tMIMEYAML              = binding.MIMEYAML\n\tMIMEYAML2             = binding.MIMEYAML2\n\tMIMETOML              = binding.MIMETOML\n\tMIMEPROTOBUF          = binding.MIMEPROTOBUF\n\tMIMEBSON              = binding.MIMEBSON\n)\n\n// BodyBytesKey indicates a default body bytes key.\nconst BodyBytesKey = \"_gin-gonic/gin/bodybyteskey\"\n\n// ContextKey is the key that a Context returns itself for.\nconst ContextKey = \"_gin-gonic/gin/contextkey\"\n\ntype ContextKeyType int\n\nconst ContextRequestKey ContextKeyType = 0\n\n// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {"
+        }
+      },
+      "is_real_bug": 0.9328060150146484,
+      "false_positive_risk": 0.31770196557044983,
+      "impact_score": 0.3748749941587448,
+      "impact_confidence": 0.6251250058412552,
+      "exploitability_impact": 0.12495833138624828,
+      "remediation_effort": 0.8844674304127693,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8269367814064026,
+          "1": 0.06622620671987534,
+          "2": 0.011862080544233322,
+          "3": 0.09497487545013428
+        },
+        "remediation_effort": {
+          "0": 0.2351072132587433,
+          "1": 0.7004327178001404,
+          "2": 0.009345365688204765,
+          "3": 0.055114660412073135
+        },
+        "fix_urgency": {
+          "block_release": 0.007691141217947006,
+          "this_sprint": 0.027003390714526176,
+          "backlog": 0.5217825174331665,
+          "wont_fix_review": 0.44352293014526367
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 49
+    },
+    {
+      "title": "Makefile installs deprecated lint tools with obsolete, unpinned commands",
+      "category": "config_infra",
+      "severity": "low",
+      "file_path": "Makefile",
+      "start_line": 84,
+      "end_line": 90,
+      "verbatim_excerpt": "\t@if [ $(GO_VERSION) -gt 15 ]; then \\\n\t\t$(GO) install golang.org/x/lint/golint@latest; \\\n\t\t$(GO) install github.com/client9/misspell/cmd/misspell@latest; \\\n\telif [ $(GO_VERSION) -lt 16 ]; then \\\n\t\t$(GO) install golang.org/x/lint/golint; \\\n\t\t$(GO) install github.com/client9/misspell/cmd/misspell; \\\n\tfi",
+      "related_files": [
+        ".golangci.yml",
+        ".github/workflows/gin.yml"
+      ],
+      "description": "GO_VERSION is the minor number from `go version` compared against 15/16, a decision that predates the current `go 1.26.0` requirement; on any supported toolchain only the `-gt 15` branch runs and it installs `@latest`. The lint/misspell targets (lines 60-62, 68-69, 76-77) additionally use `go get -u`, which no longer installs binaries in module mode, and golint is deprecated while CI enforces golangci-lint via .golangci.yml.",
+      "attack_or_failure_scenario": "A contributor runs `make lint` or `make tools` on a supported Go version and gets an installation error or non-reproducible tool binaries, so local linting silently diverges from the CI gate that actually enforces style.",
+      "fix_guidance": "Drop the golint/misspell tooling in favor of golangci-lint, or install pinned versions with `go install <module>@vX.Y.Z` and remove the 15/16 branch entirely.",
+      "cwe_or_tag": "obsolete-configuration",
+      "id": "RX-13",
+      "detected_by": [
+        "security"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 2,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "Makefile": {
+          "start": 24,
+          "code": "\t\telif grep -q \"build failed\" tmp.out; then \\\n\t\t\trm tmp.out; \\\n\t\t\texit 1; \\\n\t\telif grep -q \"setup failed\" tmp.out; then \\\n\t\t\trm tmp.out; \\\n\t\t\texit 1; \\\n\t\tfi; \\\n\t\tif [ -f profile.out ]; then \\\n\t\t\tcat profile.out | grep -v \"mode:\" >> coverage.out; \\\n\t\t\trm profile.out; \\\n\t\tfi; \\\n\tdone\n\n.PHONY: fmt\n# Ensure consistent code formatting.\nfmt:\n\t$(GOFMT) -w $(GOFILES)\n\n.PHONY: fmt-check\n# format (check only).\nfmt-check:\n\t@diff=$$($(GOFMT) -d $(GOFILES)); \\\n\tif [ -n \"$$diff\" ]; then \\\n\t\techo \"Please run 'make fmt' and commit the result:\"; \\\n\t\techo \"$${diff}\"; \\\n\t\texit 1; \\\n\tfi;\n\n.PHONY: vet\n# Examine packages and report suspicious constructs if any.\nvet:\n\t$(GO) vet $(VETPACKAGES)\n\n.PHONY: lint\n# Inspect source code for stylistic errors or potential bugs.\nlint:\n\t@hash golint > /dev/null 2>&1; if [ $$? -ne 0 ]; then \\\n\t\t$(GO) get -u golang.org/x/lint/golint; \\\n\tfi\n\tfor PKG in $(PACKAGES); do golint -set_exit_status $$PKG || exit 1; done;\n\n.PHONY: misspell\n# Correct commonly misspelled English words in source code.\nmisspell:\n\t@hash misspell > /dev/null 2>&1; if [ $$? -ne 0 ]; then \\\n\t\t$(GO) get -u github.com/client9/misspell/cmd/misspell; \\\n\tfi\n\tmisspell -w $(GOFILES)\n\n.PHONY: misspell-check\n# misspell (check only).\nmisspell-check:\n\t@hash misspell > /dev/null 2>&1; if [ $$? -ne 0 ]; then \\\n\t\t$(GO) get -u github.com/client9/misspell/cmd/misspell; \\\n\tfi\n\tmisspell -error $(GOFILES)\n\n.PHONY: tools\n# Install tools (golint and misspell).\ntools:\n\t@if [ $(GO_VERSION) -gt 15 ]; then \\\n\t\t$(GO) install golang.org/x/lint/golint@latest; \\\n\t\t$(GO) install github.com/client9/misspell/cmd/misspell@latest; \\\n\telif [ $(GO_VERSION) -lt 16 ]; then \\\n\t\t$(GO) install golang.org/x/lint/golint; \\\n\t\t$(GO) install github.com/client9/misspell/cmd/misspell; \\\n\tfi\n\n.PHONY: help\n# Help.\nhelp:\n\t@echo ''\n\t@echo 'Usage:'\n\t@echo ' make [target]'\n\t@echo ''\n\t@echo 'Targets:'\n\t@awk '/^[a-zA-Z\\-\\0-9]+:/ { \\\n\thelpMessage = match(lastLine, /^# (.*)/); \\\n\t\tif (helpMessage) { \\\n\t\t\thelpCommand = substr($$1, 0, index($$1, \":\")-1); \\\n\t\t\thelpMessage = substr(lastLine, RSTART + 2, RLENGTH); \\\n\t\t\tprintf \" - \\033[36m%-20s\\033[0m %s\\n\", helpCommand, helpMessage; \\\n\t\t} \\\n\t} \\\n\t{ lastLine = $$0 }' $(MAKEFILE_LIST)\n\n.DEFAULT_GOAL := help"
+        },
+        ".golangci.yml": {
+          "start": 1,
+          "code": "version: \"2\"\noutput:\n  sort-order:\n    - file\nlinters:\n  default: none\n  enable:\n    - bidichk\n    - bodyclose\n    - depguard\n    - errcheck\n    - forbidigo\n    - gocheckcompilerdirectives\n    - gocritic\n    - govet\n    - ineffassign\n    - mirror\n    - modernize\n    - nakedret\n    - nilnil\n    - nolintlint\n    - perfsprint\n    - revive\n    - staticcheck\n    - testifylint\n    - unconvert\n    - unparam\n    - unused\n    - usestdlibvars\n    - usetesting\n    - wastedassign\n  settings:\n    depguard:\n      rules:\n        main:\n          deny:\n            - pkg: io/ioutil\n              desc: use os or io instead\n            - pkg: golang.org/x/exp\n              desc: it's experimental and unreliable\n            - pkg: github.com/pkg/errors\n              desc: use builtin errors package instead\n    nolintlint:\n      allow-unused: false\n      require-explanation: true\n      require-specific: true\n    gocritic:\n      enabled-checks:\n        - equalFold\n      disabled-checks: []\n    revive:\n      severity: error\n      rules:\n        - name: blank-imports\n        - name: constant-logical-expr\n        - name: context-as-argument\n        - name: context-keys-type\n        - name: dot-imports\n        - name: empty-lines\n        - name: error-return\n        - name: error-strings"
+        },
+        ".github/workflows/gin.yml": {
+          "start": 1,
+          "code": "name: Run Tests\n\non:\n  push:\n    branches:\n      - master\n  pull_request:\n    branches:\n      - master\n\npermissions:\n  contents: read\n\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - name: Set up Go\n        uses: actions/setup-go@v7\n        with:\n          go-version: \"^1\"\n      - name: Setup golangci-lint\n        uses: golangci/golangci-lint-action@v9\n        with:\n          version: v2.15\n          args: --verbose\n  test:\n    needs: lint\n    permissions:\n      contents: read\n      id-token: write\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        go: [\"1.26\", \"1.27\"]\n        test-tags:\n          [\n            \"\",\n            \"-tags nomsgpack\",\n            '--ldflags=\"-checklinkname=0\" -tags sonic',\n            \"-tags go_json\",\n            \"-race\",\n          ]\n        include:\n          - os: ubuntu-latest\n            go-build: ~/.cache/go-build\n          - os: macos-latest\n            go-build: ~/Library/Caches/go-build\n    name: ${{ matrix.os }} @ Go ${{ matrix.go }} ${{ matrix.test-tags }}\n    runs-on: ${{ matrix.os }}\n    env:\n      GO111MODULE: on\n      TESTTAGS: ${{ matrix.test-tags }}\n      GOPROXY: https://proxy.golang.org\n    steps:\n      - name: Set up Go ${{ matrix.go }}\n        uses: actions/setup-go@v7"
+        }
+      },
+      "is_real_bug": 0.9349554181098938,
+      "false_positive_risk": 0.13092799484729767,
+      "impact_score": 0.24917621817439795,
+      "impact_confidence": 0.750823781825602,
+      "exploitability_impact": 0.08305873939146598,
+      "remediation_effort": 0.7477351352572441,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8642885088920593,
+          "1": 0.07529329508543015,
+          "2": 0.007371892686933279,
+          "3": 0.05304637923836708
+        },
+        "remediation_effort": {
+          "0": 0.439711332321167,
+          "1": 0.439549058675766,
+          "2": 0.05403267219662666,
+          "3": 0.06670691072940826
+        },
+        "fix_urgency": {
+          "block_release": 0.001957773696631193,
+          "this_sprint": 0.008845183998346329,
+          "backlog": 0.8968908190727234,
+          "wont_fix_review": 0.0923062115907669
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 47
+    },
+    {
+      "title": "Copied Context lacks params/skippedNodes and cannot be re-entered",
+      "category": "reliability",
+      "severity": "low",
+      "file_path": "context.go",
+      "start_line": 116,
+      "end_line": 117,
+      "verbatim_excerpt": "\t*c.params = (*c.params)[:0]\n\t*c.skippedNodes = (*c.skippedNodes)[:0]",
+      "related_files": [
+        "gin.go"
+      ],
+      "description": "Context.Copy (lines 122-127) builds a Context literal from only writermem, Request and engine, leaving params and skippedNodes nil, whereas allocateContext always sets them. reset() dereferences both pointers unconditionally, and getValue does the same with skippedNodes.",
+      "attack_or_failure_scenario": "Code takes `cCp := c.Copy()` for use outside the request scope and later calls `engine.HandleContext(cCp)`. reset() dereferences the nil params pointer and the process panics instead of routing the request.",
+      "fix_guidance": "Initialize params and skippedNodes in Copy, or make reset()/getValue tolerate nil.",
+      "cwe_or_tag": "CWE-476",
+      "id": "RX-07",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "context.go": {
+          "start": 56,
+          "code": "// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {\n\twritermem responseWriter\n\tRequest   *http.Request\n\tWriter    ResponseWriter\n\n\tParams   Params\n\thandlers HandlersChain\n\tindex    int8\n\tfullPath string\n\n\tengine       *Engine\n\tparams       *Params\n\tskippedNodes *[]skippedNode\n\n\t// This mutex protects Keys map.\n\tmu sync.RWMutex\n\n\t// Keys is a key/value pair exclusively for the context of each request.\n\tKeys map[any]any\n\n\t// Errors is a list of errors attached to all the handlers/middlewares who used this context.\n\tErrors errorMsgs\n\n\t// Accepted defines a list of manually accepted formats for content negotiation.\n\tAccepted []string\n\n\t// queryCache caches the query result from c.Request.URL.Query().\n\tqueryCache url.Values\n\n\t// formCache caches c.Request.PostForm, which contains the parsed form data from POST, PATCH,\n\t// or PUT body parameters.\n\tformCache url.Values\n\n\t// SameSite allows a server to define a cookie attribute making it impossible for\n\t// the browser to send this cookie along with cross-site requests.\n\tsameSite http.SameSite\n}\n\n/************************************/\n/********** CONTEXT CREATION ********/\n/************************************/\n\nfunc (c *Context) reset() {\n\tc.Writer = &c.writermem\n\tc.Params = c.Params[:0]\n\tc.handlers = nil\n\tc.index = -1\n\n\tc.fullPath = \"\"\n\tc.Keys = nil\n\tc.Errors = c.Errors[:0]\n\tc.Accepted = nil\n\tc.queryCache = nil\n\tc.formCache = nil\n\tc.sameSite = 0\n\t*c.params = (*c.params)[:0]\n\t*c.skippedNodes = (*c.skippedNodes)[:0]\n}\n\n// Copy returns a copy of the current context that can be safely used outside the request's scope.\n// This has to be used when the context has to be passed to a goroutine.\nfunc (c *Context) Copy() *Context {\n\tcp := Context{\n\t\twritermem: c.writermem,\n\t\tRequest:   c.Request,\n\t\tengine:    c.engine,\n\t}\n\n\tcp.writermem.ResponseWriter = nil\n\tcp.Writer = &cp.writermem\n\tcp.index = abortIndex\n\tcp.handlers = nil\n\tcp.fullPath = c.fullPath\n\n\tc.mu.RLock()\n\tcp.Keys = maps.Clone(c.Keys)\n\tc.mu.RUnlock()\n\n\tcParams := c.Params\n\tcp.Params = make([]Param, len(cParams))\n\tcopy(cp.Params, cParams)\n\n\tif c.Errors != nil {\n\t\tcp.Errors = make(errorMsgs, len(c.Errors))\n\t\tcopy(cp.Errors, c.Errors)\n\t}\n\n\tif c.Accepted != nil {\n\t\tcp.Accepted = make([]string, len(c.Accepted))\n\t\tcopy(cp.Accepted, c.Accepted)\n\t}\n\n\treturn &cp\n}\n\n// HandlerName returns the main handler's name. For example if the handler is \"handleGetUsers()\",\n// this function will return \"main.handleGetUsers\".\nfunc (c *Context) HandlerName() string {\n\treturn nameOfFunction(c.handlers.Last())\n}\n\n// HandlerNames returns a list of all registered handlers for this context in descending order,\n// following the semantics of HandlerName()\nfunc (c *Context) HandlerNames() []string {\n\thn := make([]string, 0, len(c.handlers))\n\tfor _, val := range c.handlers {\n\t\tif val == nil {\n\t\t\tcontinue\n\t\t}\n\t\thn = append(hn, nameOfFunction(val))\n\t}\n\treturn hn\n}\n\n// Handler returns the main handler.\nfunc (c *Context) Handler() HandlerFunc {\n\treturn c.handlers.Last()"
+        },
+        "gin.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"fmt\"\n\t\"html/template\"\n\t\"net\"\n\t\"net/http\"\n\t\"os\"\n\t\"path\"\n\t\"slices\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-gonic/gin/internal/bytesconv\"\n\tfilesystem \"github.com/gin-gonic/gin/internal/fs\"\n\t\"github.com/gin-gonic/gin/render\"\n\t\"github.com/quic-go/quic-go/http3\"\n\t\"golang.org/x/net/http2\"\n\t\"golang.org/x/net/http2/h2c\" //nolint:staticcheck // kept for Engine.UseH2C until migrating to http.Server.Protocols\n)\n\nconst (\n\tdefaultMultipartMemory = 32 << 20 // 32 MB\n\tescapedColon           = \"\\\\:\"\n\tcolon                  = \":\"\n\tbackslash              = \"\\\\\"\n)\n\n// defaultReadHeaderTimeout is the default ReadHeaderTimeout applied to the\n// http.Server created by Run, RunTLS and RunListener. It protects against\n// slowloris-style resource exhaustion when the caller does not configure a\n// custom http.Server.\nconst defaultReadHeaderTimeout = 10 * time.Second\n\nvar (\n\tdefault404Body = []byte(\"404 page not found\")\n\tdefault405Body = []byte(\"405 method not allowed\")\n)\n\nvar defaultPlatform string\n\nvar defaultTrustedCIDRs = []*net.IPNet{\n\t{ // 0.0.0.0/0 (IPv4)\n\t\tIP:   net.IP{0x0, 0x0, 0x0, 0x0},\n\t\tMask: net.IPMask{0x0, 0x0, 0x0, 0x0},\n\t},\n\t{ // ::/0 (IPv6)\n\t\tIP: net.IP{\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,\n\t\t\t0x0,"
+        }
+      },
+      "is_real_bug": 0.7861640453338623,
+      "false_positive_risk": 0.5625475645065308,
+      "impact_score": 0.29025815799832344,
+      "impact_confidence": 0.7097418420016766,
+      "exploitability_impact": 0.09675271933277448,
+      "remediation_effort": 0.9319278262555599,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8541774153709412,
+          "1": 0.06761157512664795,
+          "2": 0.011986305937170982,
+          "3": 0.06622465699911118
+        },
+        "remediation_effort": {
+          "0": 0.20322680473327637,
+          "1": 0.7210294604301453,
+          "2": 0.016333017498254776,
+          "3": 0.05941077694296837
+        },
+        "fix_urgency": {
+          "block_release": 0.010639200918376446,
+          "this_sprint": 0.025220446288585663,
+          "backlog": 0.5351145267486572,
+          "wont_fix_review": 0.42902591824531555
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 42
+    },
+    {
+      "title": "Route-tree normalization runs under a sync.Once that is never invalidated by addRoute",
+      "category": "logic",
+      "severity": "low",
+      "file_path": "gin.go",
+      "start_line": 769,
+      "end_line": 771,
+      "verbatim_excerpt": "\tengine.routeTreesUpdated.Do(func() {\n\t\tengine.updateRouteTrees()\n\t})",
+      "related_files": [
+        "tree.go",
+        "gin_test.go"
+      ],
+      "description": "updateRouteTrees rewrites the escaped-colon placeholder into a real ':' in node paths, indices and fullPath (gin.go lines 602-606). It is invoked lazily from ServeHTTP behind Engine.routeTreesUpdated, a sync.Once, and addRoute (lines 449-471) never resets that Once, so routes registered after the first request keep the '\\\\:' form in their node data and can never match a request path containing a literal ':'.",
+      "attack_or_failure_scenario": "A test or plugin registers `r.GET(\"/test\\\\:action\", h)` after the server has handled its first request. Requests to /test:action fall through to the 404 handler even though the route is listed in Routes().",
+      "fix_guidance": "Normalize the path at registration time inside addRoute, or reset routeTreesUpdated whenever a route is added.",
+      "cwe_or_tag": "CWE-670",
+      "id": "RX-14",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "gin.go": {
+          "start": 709,
+          "code": "\t\t\t\"[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.\\n\" +\n\t\t\t\t\"Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.\",\n\t\t)\n\t}\n\n\tf := os.NewFile(uintptr(fd), fmt.Sprintf(\"fd@%d\", fd))\n\tdefer f.Close()\n\tlistener, err := net.FileListener(f)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer listener.Close()\n\terr = engine.RunListener(listener)\n\treturn err\n}\n\n// RunQUIC attaches the router to a http.Server and starts listening and serving QUIC requests.\n// It is a shortcut for http3.ListenAndServeQUIC(addr, certFile, keyFile, router)\n// Note: this method will block the calling goroutine indefinitely unless an error happens.\nfunc (engine *Engine) RunQUIC(addr, certFile, keyFile string) (err error) {\n\tdebugPrint(\"Listening and serving QUIC on %s\\n\", addr)\n\tdefer func() { debugPrintError(err) }()\n\n\tif engine.isUnsafeTrustedProxies() {\n\t\tdebugPrint(\n\t\t\t\"[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.\\n\" +\n\t\t\t\t\"Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.\",\n\t\t)\n\t}\n\n\terr = http3.ListenAndServeQUIC(addr, certFile, keyFile, engine.Handler())\n\treturn err\n}\n\n// RunListener attaches the router to a http.Server and starts listening and serving HTTP requests\n// through the specified net.Listener\nfunc (engine *Engine) RunListener(listener net.Listener) (err error) {\n\tdebugPrint(\n\t\t\"Listening and serving HTTP on listener what's bind with address@%s\",\n\t\tlistener.Addr(),\n\t)\n\tdefer func() { debugPrintError(err) }()\n\n\tif engine.isUnsafeTrustedProxies() {\n\t\tdebugPrint(\n\t\t\t\"[WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.\\n\" +\n\t\t\t\t\"Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.\",\n\t\t)\n\t}\n\n\tserver := &http.Server{ // #nosec G112\n\t\tHandler:           engine.Handler(),\n\t\tReadHeaderTimeout: engine.getReadHeaderTimeout(),\n\t}\n\terr = server.Serve(listener)\n\treturn err\n}\n\n// ServeHTTP conforms to the http.Handler interface.\nfunc (engine *Engine) ServeHTTP(w http.ResponseWriter, req *http.Request) {\n\tengine.routeTreesUpdated.Do(func() {\n\t\tengine.updateRouteTrees()\n\t})\n\n\tc := engine.pool.Get().(*Context)\n\tc.writermem.reset(w)\n\tc.Request = req\n\tc.reset()\n\n\tengine.handleHTTPRequest(c)\n\n\tengine.pool.Put(c)\n}\n\n// HandleContext re-enters a context that has been rewritten.\n// This can be done by setting c.Request.URL.Path to your new target.\n// Disclaimer: You can loop yourself to deal with this, use wisely.\nfunc (engine *Engine) HandleContext(c *Context) {\n\toldIndexValue := c.index\n\toldHandlers := c.handlers\n\tc.reset()\n\tengine.handleHTTPRequest(c)\n\n\tc.index = oldIndexValue\n\tc.handlers = oldHandlers\n}\n\nfunc (engine *Engine) handleHTTPRequest(c *Context) {\n\thttpMethod := c.Request.Method\n\trPath := c.Request.URL.Path\n\tunescape := false\n\n\tif engine.UseEscapedPath {\n\t\trPath = c.Request.URL.EscapedPath()\n\t\tunescape = engine.UnescapePathValues\n\t} else if engine.UseRawPath && len(c.Request.URL.RawPath) > 0 {\n\t\trPath = c.Request.URL.RawPath\n\t\tunescape = engine.UnescapePathValues\n\t}\n\n\tif engine.RemoveExtraSlash {\n\t\trPath = cleanPath(rPath)\n\t}\n\n\t// Find root of the tree for the given HTTP method\n\tt := engine.trees\n\tfor i, tl := 0, len(t); i < tl; i++ {\n\t\tif t[i].method != httpMethod {\n\t\t\tcontinue\n\t\t}\n\t\troot := t[i].root\n\t\t// Find route in tree\n\t\tvalue := root.getValue(rPath, c.params, c.skippedNodes, unescape)\n\t\tif value.params != nil {\n\t\t\tc.Params = *value.params\n\t\t}\n\t\tif value.handlers != nil {\n\t\t\tc.handlers = value.handlers\n\t\t\tc.fullPath = value.fullPath\n\t\t\tc.Next()\n\t\t\tc.writermem.WriteHeaderNow()\n\t\t\treturn\n\t\t}"
+        },
+        "tree.go": {
+          "start": 1,
+          "code": "// Copyright 2013 Julien Schmidt. All rights reserved.\n// Use of this source code is governed by a BSD-style license that can be found\n// at https://github.com/julienschmidt/httprouter/blob/master/LICENSE\n\npackage gin\n\nimport (\n\t\"net/url\"\n\t\"strings\"\n\t\"unicode\"\n\t\"unicode/utf8\"\n\n\t\"github.com/gin-gonic/gin/internal/bytesconv\"\n)\n\n// Param is a single URL parameter, consisting of a key and a value.\ntype Param struct {\n\tKey   string\n\tValue string\n}\n\n// Params is a Param-slice, as returned by the router.\n// The slice is ordered, the first URL parameter is also the first slice value.\n// It is therefore safe to read values by the index.\ntype Params []Param\n\n// Get returns the value of the first Param which key matches the given name and a boolean true.\n// If no matching Param is found, an empty string is returned and a boolean false .\nfunc (ps Params) Get(name string) (string, bool) {\n\tfor _, entry := range ps {\n\t\tif entry.Key == name {\n\t\t\treturn entry.Value, true\n\t\t}\n\t}\n\treturn \"\", false\n}\n\n// ByName returns the value of the first Param which key matches the given name.\n// If no matching Param is found, an empty string is returned.\nfunc (ps Params) ByName(name string) (va string) {\n\tva, _ = ps.Get(name)\n\treturn va\n}\n\ntype methodTree struct {\n\tmethod string\n\troot   *node\n}\n\ntype methodTrees []methodTree\n\nfunc (trees methodTrees) get(method string) *node {\n\tfor _, tree := range trees {\n\t\tif tree.method == method {\n\t\t\treturn tree.root\n\t\t}\n\t}\n\treturn nil\n}\n\nfunc longestCommonPrefix(a, b string) int {"
+        },
+        "gin_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync/atomic\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"golang.org/x/net/http2\"\n)\n\nfunc formatAsDate(t time.Time) string {\n\tyear, month, day := t.Date()\n\treturn fmt.Sprintf(\"%d/%02d/%02d\", year, month, day)\n}\n\nfunc setupHTMLFiles(\n\tt *testing.T,\n\tmode string,\n\ttls bool,\n\tloadMethod func(*Engine),\n) *httptest.Server {\n\tSetMode(mode)\n\tdefer SetMode(TestMode)\n\n\tvar router *Engine\n\tcaptureOutput(t, func() {\n\t\trouter = New()\n\t\trouter.Delims(\"{[{\", \"}]}\")\n\t\trouter.SetFuncMap(template.FuncMap{\n\t\t\t\"formatAsDate\": formatAsDate,\n\t\t})\n\t\tloadMethod(router)\n\t\trouter.GET(\"/test\", func(c *Context) {\n\t\t\tc.HTML(http.StatusOK, \"hello.tmpl\", map[string]string{\"name\": \"world\"})\n\t\t})\n\t\trouter.GET(\"/raw\", func(c *Context) {\n\t\t\tc.HTML(http.StatusOK, \"raw.tmpl\", map[string]any{\n\t\t\t\t\"now\": time.Date(2017, 0o7, 0o1, 0, 0, 0, 0, time.UTC),\n\t\t\t})\n\t\t})\n\t})\n\n\tvar ts *httptest.Server\n"
+        }
+      },
+      "is_real_bug": 0.8068143129348755,
+      "false_positive_risk": 0.44250258803367615,
+      "impact_score": 0.256853761151433,
+      "impact_confidence": 0.743146238848567,
+      "exploitability_impact": 0.085617920383811,
+      "remediation_effort": 0.9577958211302757,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8459717035293579,
+          "1": 0.09663036465644836,
+          "2": 0.011970519088208675,
+          "3": 0.04542745277285576
+        },
+        "remediation_effort": {
+          "0": 0.28118234872817993,
+          "1": 0.5699345469474792,
+          "2": 0.058788150548934937,
+          "3": 0.09009499102830887
+        },
+        "fix_urgency": {
+          "block_release": 0.015625255182385445,
+          "this_sprint": 0.03223897144198418,
+          "backlog": 0.6095373630523682,
+          "wont_fix_review": 0.3425983786582947
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 42
+    },
+    {
+      "title": "Logger snapshots Context.Keys without holding the context mutex",
+      "category": "concurrency",
+      "severity": "low",
+      "file_path": "logger.go",
+      "start_line": 289,
+      "end_line": 293,
+      "verbatim_excerpt": "\t\tparam := LogFormatterParams{\n\t\t\tRequest: c.Request,\n\t\t\tisTerm:  isTerm,\n\t\t\tKeys:    c.Keys,\n\t\t}",
+      "related_files": [
+        "context.go"
+      ],
+      "description": "Context.Keys is guarded by Context.mu in Set, Get, Delete and Copy, but the logger reads the map field directly and hands it to user formatters, bypassing that synchronization.",
+      "attack_or_failure_scenario": "A handler starts a goroutine that calls c.Set (allowed by the mutex contract) while the logger formats the completed request. The unsynchronized map read races with the write and can abort the process with \"concurrent map read and map write\".",
+      "fix_guidance": "Read the keys under c.mu (or clone the map) before building LogFormatterParams.",
+      "cwe_or_tag": "CWE-362",
+      "id": "RX-08",
+      "detected_by": [
+        "logic_concurrency"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": true,
+      "match": "Exact",
+      "sources": {
+        "logger.go": {
+          "start": 229,
+          "code": "func LoggerWithFormatter(f LogFormatter) HandlerFunc {\n\treturn LoggerWithConfig(LoggerConfig{\n\t\tFormatter: f,\n\t})\n}\n\n// LoggerWithWriter instance a Logger middleware with the specified writer buffer.\n// Example: os.Stdout, a file opened in write mode, a socket...\nfunc LoggerWithWriter(out io.Writer, notlogged ...string) HandlerFunc {\n\treturn LoggerWithConfig(LoggerConfig{\n\t\tOutput:    out,\n\t\tSkipPaths: notlogged,\n\t})\n}\n\n// LoggerWithConfig instance a Logger middleware with config.\nfunc LoggerWithConfig(conf LoggerConfig) HandlerFunc {\n\tformatter := conf.Formatter\n\tif formatter == nil {\n\t\tformatter = defaultLogFormatter\n\t}\n\n\tout := conf.Output\n\tif out == nil {\n\t\tout = DefaultWriter\n\t}\n\n\tnotlogged := conf.SkipPaths\n\n\tisTerm := true\n\n\tif w, ok := out.(*os.File); !ok || os.Getenv(\"TERM\") == \"dumb\" ||\n\t\t(!isatty.IsTerminal(w.Fd()) && !isatty.IsCygwinTerminal(w.Fd())) {\n\t\tisTerm = false\n\t}\n\n\tvar skip map[string]struct{}\n\n\tif length := len(notlogged); length > 0 {\n\t\tskip = make(map[string]struct{}, length)\n\n\t\tfor _, path := range notlogged {\n\t\t\tskip[path] = struct{}{}\n\t\t}\n\t}\n\n\treturn func(c *Context) {\n\t\t// Start timer\n\t\tstart := time.Now()\n\t\tpath := c.Request.URL.Path\n\t\traw := c.Request.URL.RawQuery\n\n\t\t// Process request\n\t\tc.Next()\n\n\t\t// Log only when it is not being skipped\n\t\tif _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) {\n\t\t\treturn\n\t\t}\n\n\t\tparam := LogFormatterParams{\n\t\t\tRequest: c.Request,\n\t\t\tisTerm:  isTerm,\n\t\t\tKeys:    c.Keys,\n\t\t}\n\n\t\t// Stop timer\n\t\tparam.TimeStamp = time.Now()\n\t\tparam.Latency = param.TimeStamp.Sub(start)\n\n\t\tparam.ClientIP = c.ClientIP()\n\t\tparam.Method = c.Request.Method\n\t\tparam.StatusCode = c.Writer.Status()\n\t\tparam.ErrorMessage = c.Errors.ByType(ErrorTypePrivate).String()\n\n\t\tparam.BodySize = c.Writer.Size()\n\n\t\tif raw != \"\" && !conf.SkipQueryString {\n\t\t\tpath = path + \"?\" + raw\n\t\t}\n\n\t\tparam.Path = path\n\n\t\t_, _ = io.WriteString(out, formatter(param))\n\t}\n}"
+        },
+        "context.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"log\"\n\t\"maps\"\n\t\"math\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"sync\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/render\"\n)\n\n// Content-Type MIME of the most common data formats.\nconst (\n\tMIMEJSON              = binding.MIMEJSON\n\tMIMEHTML              = binding.MIMEHTML\n\tMIMEXML               = binding.MIMEXML\n\tMIMEXML2              = binding.MIMEXML2\n\tMIMEPlain             = binding.MIMEPlain\n\tMIMEPOSTForm          = binding.MIMEPOSTForm\n\tMIMEMultipartPOSTForm = binding.MIMEMultipartPOSTForm\n\tMIMEYAML              = binding.MIMEYAML\n\tMIMEYAML2             = binding.MIMEYAML2\n\tMIMETOML              = binding.MIMETOML\n\tMIMEPROTOBUF          = binding.MIMEPROTOBUF\n\tMIMEBSON              = binding.MIMEBSON\n)\n\n// BodyBytesKey indicates a default body bytes key.\nconst BodyBytesKey = \"_gin-gonic/gin/bodybyteskey\"\n\n// ContextKey is the key that a Context returns itself for.\nconst ContextKey = \"_gin-gonic/gin/contextkey\"\n\ntype ContextKeyType int\n\nconst ContextRequestKey ContextKeyType = 0\n\n// abortIndex represents a typical value used in abort functions.\nconst abortIndex int8 = math.MaxInt8 >> 1\n\n// Context is the most important part of gin. It allows us to pass variables between middleware,\n// manage the flow, validate the JSON of a request and render a JSON response for example.\ntype Context struct {"
+        }
+      },
+      "is_real_bug": 0.7359777092933655,
+      "false_positive_risk": 0.4483661353588104,
+      "impact_score": 0.3802390918135643,
+      "impact_confidence": 0.6197609081864357,
+      "exploitability_impact": 0.12674636393785477,
+      "remediation_effort": 1.1628756895661354,
+      "fix_urgency": "wont_fix_review",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.829730749130249,
+          "1": 0.0572446770966053,
+          "2": 0.016079289838671684,
+          "3": 0.09694527834653854
+        },
+        "remediation_effort": {
+          "0": 0.3296986520290375,
+          "1": 0.3975343704223633,
+          "2": 0.052959736436605453,
+          "3": 0.21980728209018707
+        },
+        "fix_urgency": {
+          "block_release": 0.005457629449665546,
+          "this_sprint": 0.022685367614030838,
+          "backlog": 0.48158204555511475,
+          "wont_fix_review": 0.4902750551700592
+        }
+      },
+      "needs_human_review": false,
+      "composite_risk_score": 41
+    },
+    {
+      "title": "initFormCache dereferences a nil Request where initQueryCache guards against it",
+      "category": "reliability",
+      "severity": "low",
+      "file_path": "context.go",
+      "start_line": 647,
+      "end_line": 657,
+      "verbatim_excerpt": "func (c *Context) initFormCache() {\n\tif c.formCache == nil {\n\t\tc.formCache = make(url.Values)\n\t\treq := c.Request\n\t\tif err := req.ParseMultipartForm(c.engine.MaxMultipartMemory); err != nil {\n\t\t\tif !errors.Is(err, http.ErrNotMultipart) {\n\t\t\t\tdebugPrint(\"error on parse multipart form array: %v\", err)\n\t\t\t}\n\t\t}\n\t\tc.formCache = req.PostForm\n\t}\n}",
+      "related_files": [
+        "context_test.go"
+      ],
+      "description": "initQueryCache (lines 577-585) checks c.Request and c.Request.URL before use, and TestContextDefaultQueryOnEmptyRequest asserts Query/DefaultQuery/GetQuery stay safe with a nil Request. The parallel form accessors go through initFormCache, which dereferences c.Request unconditionally, so the two caches enforce different invariants.",
+      "attack_or_failure_scenario": "A handler or test built with CreateTestContext (Request left nil) calls c.PostForm(\"x\") and panics with a nil pointer dereference, while the equivalent c.Query(\"x\") returns cleanly.",
+      "fix_guidance": "Mirror the query-cache guards: if c.Request == nil, leave formCache as an empty url.Values and return.",
+      "cwe_or_tag": "CWE-476",
+      "id": "RX-09",
+      "detected_by": [
+        "architecture_drift"
+      ],
+      "agreement_count": 1,
+      "fix_diff": "",
+      "cross_file_hop_count": 1,
+      "evidence_verified": false,
+      "match": "Excerpt mismatch",
+      "sources": {
+        "context.go": {
+          "start": 587,
+          "code": "// GetQueryArray returns a slice of strings for a given query key, plus\n// a boolean value whether at least one value exists for the given key.\nfunc (c *Context) GetQueryArray(key string) (values []string, ok bool) {\n\tc.initQueryCache()\n\tvalues, ok = c.queryCache[key]\n\treturn values, ok\n}\n\n// QueryMap returns a map for a given query key.\nfunc (c *Context) QueryMap(key string) (dicts map[string]string) {\n\tdicts, _ = c.GetQueryMap(key)\n\treturn dicts\n}\n\n// GetQueryMap returns a map for a given query key, plus a boolean value\n// whether at least one value exists for the given key.\nfunc (c *Context) GetQueryMap(key string) (map[string]string, bool) {\n\tc.initQueryCache()\n\treturn getMapFromFormData(c.queryCache, key)\n}\n\n// PostForm returns the specified key from a POST urlencoded form or multipart form\n// when it exists, otherwise it returns an empty string `(\"\")`.\nfunc (c *Context) PostForm(key string) (value string) {\n\tvalue, _ = c.GetPostForm(key)\n\treturn value\n}\n\n// DefaultPostForm returns the specified key from a POST urlencoded form or multipart form\n// when it exists, otherwise it returns the specified defaultValue string.\n// See: PostForm() and GetPostForm() for further information.\nfunc (c *Context) DefaultPostForm(key, defaultValue string) string {\n\tif value, ok := c.GetPostForm(key); ok {\n\t\treturn value\n\t}\n\treturn defaultValue\n}\n\n// GetPostForm is like PostForm(key). It returns the specified key from a POST urlencoded\n// form or multipart form when it exists `(value, true)` (even when the value is an empty string),\n// otherwise it returns (\"\", false).\n// For example, during a PATCH request to update the user's email:\n//\n//\t    email=mail@example.com  -->  (\"mail@example.com\", true) := GetPostForm(\"email\") // set email to \"mail@example.com\"\n//\t\temail=                  -->  (\"\", true) := GetPostForm(\"email\")                 // set email to \"\"\n//\t                            -->  (\"\", false) := GetPostForm(\"email\")                // do nothing with email\nfunc (c *Context) GetPostForm(key string) (string, bool) {\n\tif values, ok := c.GetPostFormArray(key); ok {\n\t\treturn values[0], ok\n\t}\n\treturn \"\", false\n}\n\n// PostFormArray returns a slice of strings for a given form key.\n// The length of the slice depends on the number of params with the given key.\nfunc (c *Context) PostFormArray(key string) (values []string) {\n\tvalues, _ = c.GetPostFormArray(key)\n\treturn values\n}\n\nfunc (c *Context) initFormCache() {\n\tif c.formCache == nil {\n\t\tc.formCache = make(url.Values)\n\t\treq := c.Request\n\t\tif err := req.ParseMultipartForm(c.engine.MaxMultipartMemory); err != nil {\n\t\t\tif !errors.Is(err, http.ErrNotMultipart) {\n\t\t\t\tdebugPrint(\"error on parse multipart form array: %v\", err)\n\t\t\t}\n\t\t}\n\t\tc.formCache = req.PostForm\n\t}\n}\n\n// GetPostFormArray returns a slice of strings for a given form key, plus\n// a boolean value whether at least one value exists for the given key.\nfunc (c *Context) GetPostFormArray(key string) (values []string, ok bool) {\n\tc.initFormCache()\n\tvalues, ok = c.formCache[key]\n\treturn values, ok\n}\n\n// PostFormMap returns a map for a given form key.\nfunc (c *Context) PostFormMap(key string) (dicts map[string]string) {\n\tdicts, _ = c.GetPostFormMap(key)\n\treturn dicts\n}\n\n// GetPostFormMap returns a map for a given form key, plus a boolean value\n// whether at least one value exists for the given key.\nfunc (c *Context) GetPostFormMap(key string) (map[string]string, bool) {\n\tc.initFormCache()\n\treturn getMapFromFormData(c.formCache, key)\n}\n\n// getMapFromFormData return a map which satisfies conditions.\n// It parses from data with bracket notation like \"key[subkey]=value\" into a map.\nfunc getMapFromFormData(m map[string][]string, key string) (map[string]string, bool) {\n\td := make(map[string]string)\n\tfound := false\n\tkeyLen := len(key)\n\n\tfor k, v := range m {\n\t\tif len(k) < keyLen+3 { // key + \"[\" + at least one char + \"]\"\n\t\t\tcontinue\n\t\t}\n\n\t\tif k[:keyLen] != key || k[keyLen] != '[' {\n\t\t\tcontinue\n\t\t}\n\n\t\tif j := strings.IndexByte(k[keyLen+1:], ']'); j > 0 {\n\t\t\tfound = true\n\t\t\td[k[keyLen+1:keyLen+1+j]] = v[0]\n\t\t}\n\t}\n\n\treturn d, found\n}\n\n// FormFile returns the first file for the provided form key.\nfunc (c *Context) FormFile(name string) (*multipart.FileHeader, error) {\n\tif c.Request.MultipartForm == nil {\n\t\tif err := c.Request.ParseMultipartForm(c.engine.MaxMultipartMemory); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t}\n\tf, fh, err := c.Request.FormFile(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tf.Close()"
+        },
+        "context_test.go": {
+          "start": 1,
+          "code": "// Copyright 2014 Manu Martinez-Almeida. All rights reserved.\n// Use of this source code is governed by a MIT style\n// license that can be found in the LICENSE file.\n\npackage gin\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"crypto/tls\"\n\t\"errors\"\n\t\"fmt\"\n\t\"html/template\"\n\t\"io\"\n\t\"io/fs\"\n\t\"mime/multipart\"\n\t\"net\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/gin-contrib/sse\"\n\t\"github.com/gin-gonic/gin/binding\"\n\t\"github.com/gin-gonic/gin/codec/json\"\n\ttestdata \"github.com/gin-gonic/gin/testdata/protoexample\"\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n\t\"go.mongodb.org/mongo-driver/v2/bson\"\n\t\"google.golang.org/protobuf/proto\"\n)\n\nvar _ context.Context = (*Context)(nil)\n\nvar errTestRender = errors.New(\"TestRender\")\n\n// Unit tests TODO\n// func (c *Context) File(filepath string) {\n// func (c *Context) Negotiate(code int, config Negotiate) {\n// BAD case: func (c *Context) Render(code int, render render.Render, obj ...any) {\n// test that information is not leaked when reusing Contexts (using the Pool)\n\nfunc createMultipartRequest() *http.Request {\n\tboundary := \"--testboundary\"\n\tbody := new(bytes.Buffer)\n\tmw := multipart.NewWriter(body)\n\tdefer mw.Close()\n\n\tmust(mw.SetBoundary(boundary))\n\tmust(mw.WriteField(\"foo\", \"bar\"))\n\tmust(mw.WriteField(\"bar\", \"10\"))\n\tmust(mw.WriteField(\"bar\", \"foo2\"))\n\tmust(mw.WriteField(\"array\", \"first\"))\n\tmust(mw.WriteField(\"array\", \"second\"))"
+        }
+      },
+      "is_real_bug": 0.8130825161933899,
+      "false_positive_risk": 0.5735186338424683,
+      "impact_score": 0.244703758507967,
+      "impact_confidence": 0.755296241492033,
+      "exploitability_impact": 0.08156791950265567,
+      "remediation_effort": 0.8676935648545623,
+      "fix_urgency": "backlog",
+      "probabilities": {
+        "impact_score": {
+          "0": 0.8890796899795532,
+          "1": 0.039830531924963,
+          "2": 0.008396342396736145,
+          "3": 0.0626935139298439
+        },
+        "remediation_effort": {
+          "0": 0.1926984190940857,
+          "1": 0.7745791077613831,
+          "2": 0.005052927415817976,
+          "3": 0.02766953408718109
+        },
+        "fix_urgency": {
+          "block_release": 0.0070300293155014515,
+          "this_sprint": 0.01834910176694393,
+          "backlog": 0.5126864314079285,
+          "wont_fix_review": 0.4619344472885132
+        }
+      },
+      "needs_human_review": true,
+      "composite_risk_score": 25
     }
   ],
   "rejected_candidates": [
     {
-      "title": "Module has no dedicated test",
-      "origin_pass": "architecture_drift",
-      "reason_rejected": "A filename alone cannot establish missing coverage. Integration tests may exercise this module."
+      "title": "Default trusted proxies trust every client, warning only on Run()",
+      "origin_pass": "security",
+      "reason_rejected": "Documented, intentional default: docs/doc.md:2596-2600 explicitly states that Gin trusts all proxies by default, calls it NOT safe, and recommends SetTrustedProxies(nil). The unsafe-proxy warning is already emitted by every Run* entry point (gin.go:631, 656, 679, 707, 732, 752). This is known API behavior, not a defect introduced by the snapshot."
     }
   ],
   "dependency_edges": [
     {
-      "source_file": "mode.go",
-      "target_file": "mode_test.go",
-      "relation": "Related context",
+      "source_file": ".github/workflows/goreleaser.yml",
+      "target_file": ".goreleaser.yaml",
+      "relation": "the workflow executes GoReleaser against this config",
       "finding_ids": [
-        "RX-01"
-      ]
+        "RX-12"
+      ],
+      "edge_source": "finding_trace"
     },
     {
-      "source_file": "mode.go",
+      "source_file": "Makefile",
+      "target_file": ".golangci.yml",
+      "relation": "local lint tooling diverges from the CI linter config",
+      "finding_ids": [
+        "RX-13"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "auth.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/default_validator.go",
+      "target_file": "binding/binding.go",
+      "relation": "documents the no-panic StructValidator contract that the validator violates",
+      "finding_ids": [
+        "RX-01"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "binding/default_validator.go",
+      "target_file": "binding/json.go",
+      "relation": "JSON binding calls validate() on decoded payloads",
+      "finding_ids": [
+        "RX-01"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/form_mapping.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/data.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/html.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/pdf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/reader.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/redirect.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/render.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/text.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/json_test.go",
+      "target_file": "render/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "binding/plain.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "gin.go",
+      "relation": "initFormCache reads Engine.MaxMultipartMemory",
+      "finding_ids": [
+        "RX-09"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/data.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/html.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/pdf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/reader.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/redirect.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/render.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/text.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context.go",
+      "target_file": "render/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "context_test.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "debug.go",
+      "target_file": "README.md",
+      "relation": "README documents the minimum Go version",
+      "finding_ids": [
+        "RX-11"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "debug.go",
+      "target_file": "go.mod",
+      "relation": "ginSupportMinGoVer must track the go directive",
+      "finding_ids": [
+        "RX-11"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "deprecated_test.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "auth.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "context.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "context_appengine.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
       "target_file": "debug.go",
-      "relation": "Related context",
-      "finding_ids": [
-        "RX-01"
-      ]
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
     },
     {
-      "source_file": "logger.go",
-      "target_file": "logger_test.go",
-      "relation": "Related context",
+      "source_file": "doc.go",
+      "target_file": "deprecated.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "errors.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "fs.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "gin.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "logger.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "mode.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "path.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "recovery.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "response_writer.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "routergroup.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "test_helpers.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "tree.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "utils.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "doc.go",
+      "target_file": "version.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors_test.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors_test.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors_test.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors_test.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "errors_test.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "context.go",
+      "relation": "HandleContext calls Context.reset, which clears the saved state",
       "finding_ids": [
-        "RX-02"
-      ]
+        "RX-05"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "internal/fs/fs.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/data.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/html.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/pdf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/reader.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/redirect.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/render.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/text.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "render/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "gin.go",
+      "target_file": "tree.go",
+      "relation": "updateRouteTrees normalizes node paths defined in tree.go",
+      "finding_ids": [
+        "RX-14"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "auth.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "context.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "context_appengine.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "debug.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "deprecated.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "doc.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "errors.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "fs.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "gin.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "logger.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "mode.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "path.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "recovery.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "response_writer.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "routergroup.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "test_helpers.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "tree.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "utils.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins.go",
+      "target_file": "version.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "auth.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "context.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "context_appengine.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "debug.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "deprecated.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "doc.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "errors.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "fs.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "gin.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "logger.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "mode.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "path.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "recovery.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "response_writer.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "routergroup.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "test_helpers.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "tree.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "utils.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "ginS/gins_test.go",
+      "target_file": "version.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
     },
     {
       "source_file": "logger.go",
       "target_file": "context.go",
-      "relation": "Related context",
+      "relation": "Logger reads Context.Keys outside Context.mu",
       "finding_ids": [
-        "RX-02"
-      ]
+        "RX-08"
+      ],
+      "edge_source": "finding_trace"
     },
     {
-      "source_file": "context.go",
-      "target_file": "context_test.go",
-      "relation": "Related context",
+      "source_file": "mode.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/binding.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/binding_nomsgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/bson.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/default_validator.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/form.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/header.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/msgpack.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/multipart_form_mapping.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/plain.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/protobuf.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/query.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/toml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/uri.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/xml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "mode_test.go",
+      "target_file": "binding/yaml.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "recovery.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/html.go",
+      "target_file": "internal/fs/fs.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "codec/json/api.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "codec/json/go_json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "codec/json/json.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "codec/json/jsoniter.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "codec/json/sonic.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "context.go",
+      "relation": "Context.AsciiJSON renders through render.AsciiJSON",
       "finding_ids": [
-        "RX-03"
-      ]
+        "RX-02"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "render/json.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "render/reader.go",
+      "target_file": "context.go",
+      "relation": "Context.DataFromReader builds render.Reader from caller-supplied headers",
+      "finding_ids": [
+        "RX-06"
+      ],
+      "edge_source": "finding_trace"
+    },
+    {
+      "source_file": "render/text.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
+    },
+    {
+      "source_file": "tree.go",
+      "target_file": "internal/bytesconv/bytesconv.go",
+      "relation": "Imports",
+      "finding_ids": [],
+      "edge_source": "static_import"
     }
   ],
-  "run_id": "demo-gin",
+  "run_id": "show-2a462480d80249069cace4ec02ade89f",
   "manifest": {
     "repo": "gin-gonic/gin",
     "commit": "c46982b",
@@ -345,50 +2914,133 @@
     ]
   },
   "status": "completed",
-  "mode": "mock",
-  "created_at": "2026-12-18T08:52:41.100326+00:00",
+  "mode": "live",
+  "created_at": "2026-12-18T17:06:31.725103+00:00",
   "telemetry": {
     "tokens": 386604,
-    "input_tokens": 1548416,
-    "cached_tokens": 1113417,
-    "output_tokens": 4746,
-    "reasoning_tokens": 2373,
-    "snap_tokens": 5773,
-    "ttft": 1.6,
-    "verified_pct": 100.0,
+    "input_tokens": 1518304,
+    "cached_tokens": 1132032,
+    "output_tokens": 77798,
+    "reasoning_tokens": 63011,
+    "snap_tokens": 34958,
+    "ttft": 96.04700000000594,
+    "verified_pct": 92.9,
     "cache_warming": false,
-    "cache_hit": 71.9,
-    "cost": 0.057238,
+    "cache_hit": 74.6,
+    "cost": 0.090245,
     "passes": [
       {
         "stage": "security",
-        "input_tokens": 387104,
+        "input_tokens": 377629,
+        "output_tokens": 9886,
         "cached_tokens": 0,
-        "output_tokens": 418,
-        "reasoning_tokens": 209
-      },
-      {
-        "stage": "logic_concurrency",
-        "input_tokens": 387104,
-        "cached_tokens": 371139,
-        "output_tokens": 754,
-        "reasoning_tokens": 377
+        "reasoning_tokens": 7745
       },
       {
         "stage": "architecture_drift",
-        "input_tokens": 387104,
-        "cached_tokens": 371139,
-        "output_tokens": 1480,
-        "reasoning_tokens": 740
+        "input_tokens": 377763,
+        "output_tokens": 13960,
+        "cached_tokens": 377344,
+        "reasoning_tokens": 11076
+      },
+      {
+        "stage": "logic_concurrency",
+        "input_tokens": 377783,
+        "output_tokens": 30386,
+        "cached_tokens": 377344,
+        "reasoning_tokens": 27591
       },
       {
         "stage": "judge",
-        "input_tokens": 387104,
-        "cached_tokens": 371139,
-        "output_tokens": 2094,
-        "reasoning_tokens": 1047
+        "input_tokens": 385129,
+        "output_tokens": 23566,
+        "cached_tokens": 377344,
+        "reasoning_tokens": 16599
       }
-    ]
+    ],
+    "total_input_tokens": 1553262,
+    "models": [
+      "subq-savant-1.4",
+      "subq-snap-1.3"
+    ],
+    "candidate_count": 19
+  },
+  "ablation_metrics": {
+    "baseline_finding_count": 10,
+    "consensus_finding_count": 14,
+    "pass4_rejected_false_positives": 1,
+    "rejection_rate_pct": 5.26,
+    "agreement_breakdown": {
+      "one_of_three": 11,
+      "two_of_three": 3,
+      "three_of_three": 0
+    },
+    "baseline_evidence_verified_pct": 100.0,
+    "consensus_evidence_verified_pct": 92.9,
+    "snap_flagged_for_human_review_count": 6,
+    "cache_hit_ratio_pct": 74.6,
+    "baseline_latency_s": 613.531,
+    "consensus_latency_s": 684.156,
+    "baseline_usage": {
+      "input_tokens": 377545,
+      "output_tokens": 58355,
+      "cached_tokens": 377344,
+      "reasoning_tokens": 54221
+    },
+    "baseline_est_cost_usd": 0.032971,
+    "consensus_est_cost_usd": 0.090245
+  },
+  "semgrep_rules": {
+    "RX-04": {
+      "rule_id": "repoxray-rx-04",
+      "language": "go",
+      "severity": "WARNING",
+      "message": "Binding into a nil map panics in setFormMap: mapFormByTag can pass a typed nil map through, and this loop writes into it (and indexes v[len(v)-1] without a length check). The nil-ness is decided in the caller, so this rule flags the write site for review: allocate the map before copying and guard empty value slices.",
+      "yaml_content": "rules:\n- id: repoxray-rx-04\n  languages:\n  - go\n  message: 'Binding into a nil map panics in setFormMap: mapFormByTag can pass a typed\n    nil map through, and this loop writes into it (and indexes v[len(v)-1] without\n    a length check). The nil-ness is decided in the caller, so this rule flags the\n    write site for review: allocate the map before copying and guard empty value slices.'\n  severity: WARNING\n  pattern: \"for $K, $V := range $FORM {\\n  $MAP[$K] = $V[len($V)-1]\\n}\\n\"\n",
+      "explanation": "The rule matches only the distinctive local write site of the cited pre-fix code: a loop that stores the last element of each form value into a map entry. Whether the target map is nil is decided one call away in mapFormByTag, so this is a regression marker rather than a proof of a panic; the message states that limitation and the intended fix.",
+      "enforceability": "medium",
+      "validation_method": "semgrep_cli"
+    },
+    "RX-05": {
+      "rule_id": "repoxray-rx-05",
+      "language": "go",
+      "severity": "WARNING",
+      "message": "HandleContext calls c.reset() but restores only index and handlers, discarding Keys, Errors, Accepted, caches and any wrapped Writer. Restore the full context state or use a routing-only reset.",
+      "yaml_content": "rules:\n- id: repoxray-rx-05\n  languages:\n  - go\n  message: HandleContext calls c.reset() but restores only index and handlers, discarding\n    Keys, Errors, Accepted, caches and any wrapped Writer. Restore the full context\n    state or use a routing-only reset.\n  severity: WARNING\n  patterns:\n  - pattern-inside: \"func ($E *Engine) HandleContext($C *Context) {\\n  ...\\n}\\n\"\n  - pattern: $C.reset()\n",
+      "explanation": "The verified finding is that Engine.HandleContext re-enters routing through Context.reset(), which clears Keys, Errors, Accepted, queryCache, formCache, sameSite and overwrites c.Writer, while only c.index and c.handlers are saved and restored. The rule scopes to the HandleContext method and flags the reset() call that is the local regression marker for this behavior.",
+      "enforceability": "high",
+      "validation_method": "semgrep_cli"
+    },
+    "RX-03": {
+      "rule_id": "repoxray-rx-03",
+      "language": "go",
+      "severity": "WARNING",
+      "message": "ClientIP trusts a unix-socket request without populating remoteIP, so the final remoteIP.String() can return the literal string \"<nil>\". Assign remoteIP (or guard the return) when trusting a unix listener.",
+      "yaml_content": "",
+      "explanation": "Matches the unix-socket trust branch in Context.ClientIP (context.go) that sets trusted = true while leaving remoteIP nil. The pattern-not clause suppresses the match once the branch also assigns remoteIP. Limitation: this is a local syntactic marker for a multi-branch invariant — if the fix instead guards the final `return remoteIP.String()`, the rule still fires and must be reviewed manually; it cannot prove that no RemoteIPHeaders value validates on every path.",
+      "enforceability": "manual_only",
+      "validation_method": null
+    },
+    "RX-11": {
+      "rule_id": "repoxray-rx-11",
+      "language": "go",
+      "severity": "WARNING",
+      "message": "ginSupportMinGoVer is 25 while go.mod, README.md and CI require Go 1.26+. This check only matches the stale local constant; update it and the debug warning text together.",
+      "yaml_content": "rules:\n- id: repoxray-rx-11\n  languages:\n  - go\n  message: ginSupportMinGoVer is 25 while go.mod, README.md and CI require Go 1.26+.\n    This check only matches the stale local constant; update it and the debug warning\n    text together.\n  severity: WARNING\n  pattern: const ginSupportMinGoVer = 25\n",
+      "explanation": "Matches the exact pre-fix constant assignment in debug.go. The cross-file part of the invariant (go.mod, README.md, CI matrix) is not checkable by a single local Semgrep pattern and is described in the message instead.",
+      "enforceability": "medium",
+      "validation_method": "semgrep_cli"
+    },
+    "RX-01": {
+      "rule_id": "repoxray-rx-01",
+      "language": "go",
+      "severity": "ERROR",
+      "message": "ValidateStruct recurses into a pointer element with value.Elem().Interface() without first checking IsNil. A nil pointer element (for example [null] bound into []*T) makes Elem() the zero Value and Interface() panics. Add if value.IsNil() { return nil } before recursing.",
+      "yaml_content": "rules:\n- id: repoxray-rx-01\n  languages:\n  - go\n  message: ValidateStruct recurses into a pointer element with value.Elem().Interface()\n    without first checking IsNil. A nil pointer element (for example [null] bound\n    into []*T) makes Elem() the zero Value and Interface() panics. Add if value.IsNil()\n    { return nil } before recursing.\n  severity: ERROR\n  pattern-regex: case reflect\\.Pointer:\\n\\s*if \\w+\\.Elem\\(\\)\\.Kind\\(\\)\n",
+      "explanation": "Syntactic regression marker for the missing nil guard in binding/default_validator.go ValidateStruct: the pointer case is matched only when it is immediately followed by the Elem().Kind() branch, i.e. without an intervening IsNil check. The check is local to one function, so no cross-file limitation applies.",
+      "enforceability": "high",
+      "validation_method": "semgrep_cli"
+    }
   },
   "showcase": true
 }

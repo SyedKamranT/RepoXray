@@ -21,7 +21,7 @@ QUESTIONS = {
     },
     "impact_score": {
         "type": "score",
-        "instructions": "Rate the realistic production impact or exploitability if this defect reaches production.",
+        "instructions": "Rate the realistic operational impact if this defect reaches production.",
         "criteria": [
             "Negligible: minor hygiene or low-probability edge case",
             "Moderate: degraded UX, flaky behavior, or localized error",
@@ -79,14 +79,40 @@ def state_for(f, files):
     return state
 
 
+def validate_distributions(probabilities):
+    for field in ("impact_score", "remediation_effort", "fix_urgency"):
+        dist = probabilities.get(field)
+        expected = set(QUESTIONS[field]["criteria"]) if field == "fix_urgency" else {"0", "1", "2", "3"}
+        if (
+            not isinstance(dist, dict)
+            or set(dist) != expected
+            or any(type(x) not in (float, int) or not 0 <= x <= 1 for x in dist.values())
+            or abs(sum(dist.values()) - 1) > 0.001
+        ):
+            raise ValueError("Invalid Snap probability distribution")
+
+
 def calibrate(f, result):
     a = result["answers"]
     p = a["is_real_bug"]["noul"]
     impact = a["impact_score"]["score"]
     confidence = a["impact_score"]["confidence"]
-    if not (0 <= p <= 1 and 0 <= impact <= 3 and 0 <= confidence <= 1):
+    values = [
+        (p, 1),
+        (impact, 3),
+        (confidence, 1),
+        (a["false_positive_risk"]["noul"], 1),
+        (a["remediation_effort"]["score"], 3),
+    ]
+    if (
+        any(type(v) not in (int, float) or not 0 <= v <= limit for v, limit in values)
+        or a["fix_urgency"]["choice"] not in QUESTIONS["fix_urgency"]["criteria"]
+    ):
         raise ValueError("Invalid calibration")
     verified = f["evidence_verified"]
+    probabilities = {k: v["probabilities"] for k, v in a.items() if "probabilities" in v}
+    if probabilities:
+        validate_distributions(probabilities)
     risk = (0.55 * impact / 3 + 0.45 * p) * [1, 1.15, 1.30][f["agreement_count"] - 1]
     f.update(
         is_real_bug=p,
@@ -96,7 +122,7 @@ def calibrate(f, result):
         exploitability_impact=impact / 3,
         remediation_effort=a["remediation_effort"]["score"],
         fix_urgency=a["fix_urgency"]["choice"],
-        probabilities={k: v["probabilities"] for k, v in a.items() if "probabilities" in v},
+        probabilities=probabilities,
         needs_human_review=0.35 <= p <= 0.65 or confidence < 0.60 or not verified,
         composite_risk_score=min(100, round(90 * risk + 5 if verified else 60 * risk)),
     )

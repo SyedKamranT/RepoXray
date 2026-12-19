@@ -193,10 +193,14 @@ function Audit({ id }: { id: string }) {
                 {run.progress && <AuditLog progress={run.progress} id={id} />}
                 <TelemetryView run={run} />
               </>
+            ) : tab === 1 ? (
+              <EvidenceGraph
+                run={run}
+                investigate={investigate}
+                onCompiled={load}
+              />
             ) : !f ? (
               <div className="empty">No findings to inspect.</div>
-            ) : tab === 1 ? (
-              <EvidenceGraph run={run} investigate={investigate} />
             ) : (
               <>
                 <select
@@ -212,11 +216,20 @@ function Audit({ id }: { id: string }) {
                 >
                   {run.findings.map((x) => (
                     <option key={x.id} value={x.id}>
+                      {run.semgrep_rules?.[x.id]?.validation_method
+                        ? "[CI rule] "
+                        : ""}
                       {x.id}: {x.title}
                     </option>
                   ))}
                 </select>
-                <CodeDiffViewer key={f.id} f={f} investigate={investigate} />
+                <CodeDiffViewer
+                  key={f.id}
+                  run={run}
+                  f={f}
+                  investigate={investigate}
+                  onCompiled={load}
+                />
               </>
             )}
           </div>

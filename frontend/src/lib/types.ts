@@ -61,7 +61,39 @@ export type Finding = {
   fix_urgency: string;
   sources: Record<string, { start: number; code: string }>;
 };
+export type CIRule = {
+  rule_id: string;
+  language: string;
+  severity: string;
+  message: string;
+  explanation: string;
+  yaml_content: string;
+  enforceability: "manual_only" | "high" | "medium";
+  validation_method: "semgrep_cli" | "yaml_schema_check" | null;
+};
+export type Ablation = {
+  baseline_finding_count: number;
+  consensus_finding_count: number;
+  pass4_rejected_false_positives: number;
+  rejection_rate_pct: number | null;
+  agreement_breakdown: {
+    one_of_three: number;
+    two_of_three: number;
+    three_of_three: number;
+  };
+  baseline_evidence_verified_pct: number | null;
+  consensus_evidence_verified_pct: number | null;
+  snap_flagged_for_human_review_count: number;
+  cache_hit_ratio_pct: number;
+  baseline_latency_s: number;
+  consensus_latency_s: number;
+  baseline_est_cost_usd: number;
+  consensus_est_cost_usd: number;
+  baseline_usage: Usage;
+};
 export type Run = {
+  semgrep_rules?: Record<string, CIRule>;
+  ablation_metrics?: Ablation;
   unjudged_candidates?: Array<
     Pick<
       Finding,
@@ -99,6 +131,7 @@ export type Run = {
     reason_rejected: string;
   }[];
   dependency_edges: {
+    edge_source?: "static_import" | "finding_trace" | "both";
     source_file: string;
     target_file: string;
     relation: string;

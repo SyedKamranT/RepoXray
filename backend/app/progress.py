@@ -7,7 +7,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 
-from .config import IN_FLIGHT, WARM
+from .config import CACHE_MIN, IN_FLIGHT, WARM
 from .schemas import SPECIALISTS
 
 STAGES = ("pack", *SPECIALISTS, "judge", "verify", "snap")
@@ -118,7 +118,7 @@ class Progress:
         # Parallel specialists overlap, except for a cache warm or a full input window.
         if tokens > IN_FLIGHT / 2:
             specialist = sum(work)
-        elif tokens > WARM:
+        elif (not self.mock and tokens >= CACHE_MIN) or tokens > WARM:
             specialist = work[0] + max(work[1:])
         else:
             specialist = max(work)
